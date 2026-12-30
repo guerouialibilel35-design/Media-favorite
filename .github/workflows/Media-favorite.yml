@@ -18,19 +18,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Accept Android SDK licenses
+      - name: Configure preinstalled Android SDK
         run: |
-          SDK_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           if [ -x "$SDK_BIN" ]; then
             yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+            "$SDK_BIN" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || true
           fi
-          echo "Using preinstalled Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools" || true
 
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -51,6 +55,11 @@ jobs:
           fi
           ls -lh debug.keystore
 
+      - name: Verify project config
+        run: |
+          ls -la app/google-services.json app/src/main/res/values/firebase_applet_config.xml
+          ls -la app/src/main/res/font/ app/src/main/res/drawable/
+
       - name: Assemble debug APK
         run: |
           set -o pipefail
@@ -61,14 +70,22 @@ jobs:
           else
             GRADLE_CMD="gradle"
           fi
-          echo "Running with $GRADLE_CMD"
           $GRADLE_CMD --version
-          $GRADLE_CMD :app:assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
+          $GRADLE_CMD :app:assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
-      - name: Show error details on failure
+      - name: Summarize error on failure
         if: failure()
         run: |
-          grep -n -E "WorkValidationException|Reason:|> Task .*FAILED|FAILURE:|Execution failed|Caused by:|e: file://" build.log -A 12 | head -n 120 || tail -n 80 build.log
+          SUMMARY=$(grep -n -E "WorkValidationException|Reason:|> Task .*FAILED|FAILURE:|What went wrong:|Execution failed|Caused by:|e: file://" build.log -A 6 | head -n 80 || tail -n 60 build.log)
+          echo "$SUMMARY"
+          {
+            echo "## Build failure details"
+            echo '```'
+            echo "$SUMMARY"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          FIRST_ERR=$(echo "$SUMMARY" | grep -m1 -E "FAILED|Execution failed|Caused by:|e: file://|Reason:" || echo "Check Build failure details summary")
+          echo "::error::$FIRST_ERR"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

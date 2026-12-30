@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -307,7 +307,7 @@ fun AppearanceScreen(
                                 Icon(
                                     imageVector = when (vm) {
                                         VideoViewMode.CARDS -> Icons.Rounded.ViewAgenda
-                                        VideoViewMode.COMPACT -> Icons.Rounded.ViewList
+                                        VideoViewMode.COMPACT -> Icons.AutoMirrored.Rounded.ViewList
                                         VideoViewMode.GRID -> Icons.Rounded.GridView
                                     },
                                     contentDescription = null,

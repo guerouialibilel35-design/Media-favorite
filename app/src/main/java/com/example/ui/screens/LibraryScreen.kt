@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GridView
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -130,7 +130,7 @@ fun LibraryScreen(
                     Icon(
                         imageVector = when (viewMode) {
                             VideoViewMode.CARDS -> Icons.Rounded.ViewAgenda
-                            VideoViewMode.COMPACT -> Icons.Rounded.ViewList
+                            VideoViewMode.COMPACT -> Icons.AutoMirrored.Rounded.ViewList
                             VideoViewMode.GRID -> Icons.Rounded.GridView
                         },
                         contentDescription = "Changer la vue (${viewMode.label})",
