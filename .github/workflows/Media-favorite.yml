@@ -2,10 +2,13 @@ name: Android CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "master"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -21,18 +24,53 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-37" || sdkmanager "platform-tools"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Prepare debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64"
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated fallback debug.keystore"
+          fi
+          ls -lh debug.keystore
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Verify google-services.json
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "ERROR: app/google-services.json missing"
+            exit 1
+          fi
+          echo "Found app/google-services.json"
 
       - name: Assemble debug APK
         run: |
           set -o pipefail
-          gradle assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
+          ./gradlew :app:assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
       - name: Show validation error on failure
         if: failure()
         run: |
-          grep -n -E "WorkValidationException|Type 'PackageApplication'|Reason:|> Task :app:packageDebug|Execution failed|Caused by:" build.log -A 12 | head -n 60 || true
+          grep -n -E "WorkValidationException|Type 'PackageApplication'|Reason:|> Task :app:.*FAILED|FAILURE:|Execution failed|Caused by:|e: file://" build.log -A 10 | head -n 100 || tail -n 80 build.log
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -40,3 +78,4 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
