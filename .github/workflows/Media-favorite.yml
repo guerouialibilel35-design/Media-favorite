@@ -32,8 +32,10 @@ jobs:
           fi
           echo "Using preinstalled Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
-      - name: Setup Gradle
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Prepare debug keystore
         run: |
@@ -47,16 +49,21 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated fallback debug.keystore"
           fi
-
-      - name: Ensure gradlew is executable
-        run: |
-          sed -i 's/\r$//' gradlew
-          chmod +x gradlew
+          ls -lh debug.keystore
 
       - name: Assemble debug APK
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
+          if [ -f gradlew ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          echo "Running with $GRADLE_CMD"
+          $GRADLE_CMD --version
+          $GRADLE_CMD :app:assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
       - name: Show error details on failure
         if: failure()
