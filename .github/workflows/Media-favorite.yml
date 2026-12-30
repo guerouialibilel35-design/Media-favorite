@@ -25,7 +25,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug APK
-        run: gradle assembleDebug --no-configuration-cache --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-configuration-cache --stacktrace 2>&1 | tee build.log | grep -n -E "FAILURE:|> Task .* FAILED|e: |error:|Could not" | head -n 30
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
