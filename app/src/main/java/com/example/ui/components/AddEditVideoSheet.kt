@@ -16,9 +16,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -305,6 +309,59 @@ fun AddEditVideoSheet(
                 },
                 label = { Text("Lien vidéo (YouTube, TikTok, Instagram...)") },
                 leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (url.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    url = ""
+                                    validationError = null
+                                },
+                                modifier = Modifier.testTag("clear_url_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Effacer le lien",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clipText = clipboard.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (clipText.isBlank()) {
+                                    Toast.makeText(context, "Presse-papiers vide", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val extracted = VideoUrlUtils.extractFirstUrl(clipText) ?: clipText
+                                    url = extracted
+                                    validationError = null
+                                    val detected = VideoUrlUtils.detectPlatform(extracted)
+                                    if (detected != "Autre") platform = detected
+                                    val suggested = VideoUrlUtils.suggestCreatorFromUrl(extracted)
+                                    if (suggested.isNotBlank() && creator.isBlank()) creator = suggested
+                                    if (!isEdit) {
+                                        titleEditedByUser = false
+                                        lastFetchedUrl = ""
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("paste_url_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "Coller le lien",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
