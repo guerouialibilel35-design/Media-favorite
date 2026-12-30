@@ -28,18 +28,14 @@ jobs:
         run: |
           set -o pipefail
           gradle assembleDebug -x validateSigningDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
-        continue-on-error: true
-        id: gradle_build
 
-      - name: Print concise failure summary
-        if: steps.gradle_build.outcome == 'failure'
-        run: |
-          grep -n -E "FAILURE:|Caused by:|> Task .* FAILED|Execution failed|e: |error:" build.log | head -n 40 || true
-          exit 1
+      - name: Show tail on failure
+        if: failure()
+        run: tail -n 60 build.log
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
-        if: steps.gradle_build.outcome == 'success'
+        if: success()
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
