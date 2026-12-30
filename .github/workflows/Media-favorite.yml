@@ -47,89 +47,18 @@ jobs:
           key: clipotheque-debug-keystore-v1
 
       - name: Prepare debug keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          SOURCE="unknown"
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
-            SOURCE="secret DEBUG_KEYSTORE_BASE64"
-          elif [ -f debug.keystore.base64 ]; then
+          if [ -f debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            SOURCE="fichier debug.keystore.base64"
-          elif [ -f debug.keystore ]; then
-            SOURCE="cache GitHub (clipotheque-debug-keystore-v1)"
-          else
+            echo "Decoded debug.keystore from debug.keystore.base64"
+          elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            SOURCE="nouveau keystore généré et mis en cache GitHub"
-          fi
-          KEYTOOL_OUT=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android)
-          SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | grep -oE 'SHA-?1:[[:space:]]*([0-9A-F]{2}:){19}[0-9A-F]{2}' | head -n1 | grep -oE '([0-9A-F]{2}:){19}[0-9A-F]{2}')
-          SHA256=$(printf '%s\n' "$KEYTOOL_OUT" | grep -oE 'SHA-?256:[[:space:]]*([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -n1 | grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}')
-          echo "Keystore source: $SOURCE"
-          echo "SHA1: $SHA1"
-          echo "SHA256: $SHA256"
-          {
-            echo "## Empreinte de signature de cet APK"
-            echo "- **Source** : $SOURCE"
-            echo "- **SHA-1** : \`$SHA1\`"
-            echo "- **SHA-256** : \`$SHA256\`"
-            echo ""
-            echo "Si ce SHA-1 n'est pas encore enregistré dans Firebase, ajoutez-le **une seule fois** dans [Firebase Console → Paramètres du projet](https://console.firebase.google.com/project/gen-lang-client-0793485721/settings/general) pour l'app \`com.aistudio.clipotheque.vxqkrm\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Prepare google-services.json
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GitHub secret GOOGLE_SERVICES_JSON"
-          elif [ -f app/google-services.json ] && ! grep -q "media-favorite-ci" app/google-services.json; then
-            echo "Using real committed app/google-services.json"
+            echo "Generated debug.keystore (saved in cache for future updates)"
           else
-            echo "::warning::Secret GOOGLE_SERVICES_JSON manquant — l'APK généré aura une configuration Firebase factice et Google Sign-In ne fonctionnera pas."
-            echo "## Attention : Google Sign-In désactivé" >> "$GITHUB_STEP_SUMMARY"
-            echo "Ajoutez le contenu réel de \`app/google-services.json\` dans **Settings → Secrets and variables → Actions → \`GOOGLE_SERVICES_JSON\`**, puis relancez ce workflow." >> "$GITHUB_STEP_SUMMARY"
-            cat << 'EOF' > app/google-services.json
-          {
-            "project_info": {
-              "project_number": "000000000000",
-              "project_id": "media-favorite-ci",
-              "storage_bucket": "media-favorite-ci.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.clipotheque.vxqkrm"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "000000000000-ci-placeholder.apps.googleusercontent.com",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyPlaceholderKeyForCIOnly"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
+            echo "Using cached debug.keystore"
           fi
 
       - name: Assemble debug APK

@@ -39,29 +39,24 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.signOut
 import com.example.data.CachedAppearance
 import com.example.data.ClipothequeRepository
+import com.example.data.LocalDatabase
 import com.example.data.LocalPreferencesStore
 import com.example.data.SavedVideo
 import com.example.data.SearchScope
@@ -71,19 +66,12 @@ import com.example.ui.SnackbarMessage
 import com.example.ui.components.AddEditVideoSheet
 import com.example.ui.components.FilterSheet
 import com.example.ui.screens.AppearanceScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ManageListsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.theme.ClipothequeTheme
-import com.example.ui.theme.ColorPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.launch
 
 private enum class AppTab(
     val label: String,
@@ -110,31 +98,15 @@ class MainActivity : ComponentActivity() {
             val appearance by localPrefs.appearance.collectAsStateWithLifecycle(
                 initialValue = CachedAppearance(),
             )
-            val scope = rememberCoroutineScope()
-
             ClipothequeTheme(
                 themeMode = appearance.themeMode,
                 colorPalette = appearance.colorPalette,
             ) {
-                AppRoot(
+                ClipothequeApp(
                     localPrefs = localPrefs,
                     appearance = appearance,
                     sharedUrl = incomingSharedUrl.value,
                     onConsumeSharedUrl = { incomingSharedUrl.value = null },
-                    onQuickToggleTheme = {
-                        val nextMode = if (appearance.themeMode == ThemeMode.LIGHT) {
-                            ThemeMode.DARK
-                        } else {
-                            ThemeMode.LIGHT
-                        }
-                        scope.launch {
-                            localPrefs.saveAppearance(
-                                nextMode,
-                                appearance.colorPalette,
-                                appearance.viewMode,
-                            )
-                        }
-                    },
                 )
             }
         }
@@ -156,86 +128,22 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(
+private fun ClipothequeApp(
     localPrefs: LocalPreferencesStore,
     appearance: CachedAppearance,
     sharedUrl: String?,
     onConsumeSharedUrl: () -> Unit,
-    onQuickToggleTheme: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-            onUnauthenticated = {},
-            scope = scope,
-        )
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            themeMode = appearance.themeMode,
-            onToggleTheme = onQuickToggleTheme,
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            ClipothequeAuthenticatedApp(
-                currentUserId = uid,
-                userEmail = user.email,
-                localPrefs = localPrefs,
-                appearance = appearance,
-                sharedUrl = sharedUrl,
-                onConsumeSharedUrl = onConsumeSharedUrl,
-                onSignOut = {
-                    signOut(credentialManager, scope) {
-                        currentUser = null
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClipothequeAuthenticatedApp(
-    currentUserId: String,
-    userEmail: String?,
-    localPrefs: LocalPreferencesStore,
-    appearance: CachedAppearance,
-    sharedUrl: String?,
-    onConsumeSharedUrl: () -> Unit,
-    onSignOut: () -> Unit,
 ) {
     val viewModel: ClipothequeViewModel = viewModel(
-        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = LocalDatabase.getInstance(app)
                 ClipothequeViewModel(
-                    repository = ClipothequeRepository(db),
+                    repository = ClipothequeRepository(db.clipothequeDao()),
                     localPrefs = localPrefs,
-                    currentUserId = currentUserId,
                 )
             }
         },
@@ -467,7 +375,6 @@ private fun ClipothequeAuthenticatedApp(
                                 colorPalette = appearance.colorPalette,
                                 viewMode = appearance.viewMode,
                                 stats = stats,
-                                userEmail = userEmail,
                                 onSelectThemeMode = { mode ->
                                     viewModel.updateAppearance(mode, appearance.colorPalette, appearance.viewMode)
                                 },
@@ -477,7 +384,6 @@ private fun ClipothequeAuthenticatedApp(
                                 onSelectViewMode = { vm ->
                                     viewModel.updateAppearance(appearance.themeMode, appearance.colorPalette, vm)
                                 },
-                                onSignOut = onSignOut,
                             )
                         }
                     }

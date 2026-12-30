@@ -15,14 +15,10 @@ import com.example.data.SearchMatchMode
 import com.example.data.SearchScope
 import com.example.data.SortOption
 import com.example.data.UiState
-import com.example.data.UserPreferences
 import com.example.data.WatchStatus
-import com.example.data.userFriendlyFirestoreMessage
 import com.example.ui.theme.ColorPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -117,21 +113,16 @@ data class LibraryStats(
 class ClipothequeViewModel(
     private val repository: ClipothequeRepository,
     private val localPrefs: LocalPreferencesStore,
-    private val currentUserId: String,
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<SnackbarMessage>(extraBufferCapacity = 8)
     val events: SharedFlow<SnackbarMessage> = _events.asSharedFlow()
 
-    val videosState: StateFlow<UiState<List<SavedVideo>>> = repository.observeVideos(currentUserId)
+    val videosState: StateFlow<UiState<List<SavedVideo>>> = repository.observeVideos()
         .map<List<SavedVideo>, UiState<List<SavedVideo>>> { UiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            emit(UiState.Error(userFriendlyFirestoreMessage(rootError)))
+            if (error is CancellationException) throw error
+            emit(UiState.Error(localErrorMessage(error)))
         }
         .stateIn(
             scope = viewModelScope,
@@ -139,34 +130,16 @@ class ClipothequeViewModel(
             initialValue = UiState.Loading,
         )
 
-    val metaItemsState: StateFlow<UiState<List<MetaItem>>> = repository.observeMetaItems(currentUserId)
+    val metaItemsState: StateFlow<UiState<List<MetaItem>>> = repository.observeMetaItems()
         .map<List<MetaItem>, UiState<List<MetaItem>>> { UiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            emit(UiState.Error(userFriendlyFirestoreMessage(rootError)))
+            if (error is CancellationException) throw error
+            emit(UiState.Error(localErrorMessage(error)))
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading,
-        )
-
-    val cloudPreferences: StateFlow<UserPreferences?> = repository.observePreferences(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(null)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = null,
         )
 
     val recentSearches: StateFlow<List<String>> = localPrefs.recentSearches
@@ -250,10 +223,10 @@ class ClipothequeViewModel(
     ) { videos, filter, sort ->
         val filtered = applyFilter(videos, filter)
         when (sort) {
-            SortOption.NEWEST -> filtered.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            SortOption.OLDEST -> filtered.sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            SortOption.NEWEST -> filtered.sortedByDescending { it.createdAt }
+            SortOption.OLDEST -> filtered.sortedBy { it.createdAt }
             SortOption.MANUAL -> filtered.sortedWith(
-                compareBy<SavedVideo> { it.sortOrder }.thenByDescending { it.createdAt ?: Timestamp(0, 0) },
+                compareBy<SavedVideo> { it.sortOrder }.thenByDescending { it.createdAt },
             )
             SortOption.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
             SortOption.PLATFORM -> filtered.sortedWith(
@@ -272,22 +245,8 @@ class ClipothequeViewModel(
         val parsed = parseAdvancedQuery(query)
         applyFilter(videos, filter)
             .filter { matchesAdvancedSearch(it, parsed, scope, mode) }
-            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            .sortedByDescending { it.createdAt }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
-
-    init {
-        viewModelScope.launch {
-            cloudPreferences.collect { prefs ->
-                if (prefs != null) {
-                    localPrefs.saveAppearance(
-                        themeMode = ThemeMode.fromRaw(prefs.themeMode),
-                        colorPalette = ColorPalette.fromRaw(prefs.colorPalette),
-                        viewMode = VideoViewMode.fromRaw(prefs.viewMode),
-                    )
-                }
-            }
-        }
-    }
 
     private fun applyFilter(videos: List<SavedVideo>, filter: FilterState): List<SavedVideo> {
         if (!filter.hasAny) return videos
@@ -391,7 +350,7 @@ class ClipothequeViewModel(
                 )
                 onDone()
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -401,7 +360,7 @@ class ClipothequeViewModel(
             repository.addVideo(video).onSuccess {
                 _events.emit(SnackbarMessage.Info("Vidéo restaurée"))
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -411,7 +370,7 @@ class ClipothequeViewModel(
             repository.deleteVideo(video.id).onSuccess {
                 _events.emit(SnackbarMessage.DeletedVideo(video))
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -419,7 +378,7 @@ class ClipothequeViewModel(
     fun toggleFavorite(video: SavedVideo) {
         viewModelScope.launch {
             repository.toggleFavorite(video.id, !video.favorite).onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -430,7 +389,7 @@ class ClipothequeViewModel(
             repository.updateWatchStatus(video.id, next).onSuccess {
                 _events.emit(SnackbarMessage.Info("Statut : ${next.label}"))
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -438,7 +397,7 @@ class ClipothequeViewModel(
     fun setWatchStatus(video: SavedVideo, status: WatchStatus) {
         viewModelScope.launch {
             repository.updateWatchStatus(video.id, status).onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -453,7 +412,7 @@ class ClipothequeViewModel(
         val orderB = if (first.sortOrder == second.sortOrder) targetIndex.toLong() else second.sortOrder
         viewModelScope.launch {
             repository.swapVideoOrders(first.id, orderA, second.id, orderB).onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -466,7 +425,7 @@ class ClipothequeViewModel(
             result.onSuccess {
                 _events.emit(SnackbarMessage.Info("6 vidéos d'exemple ajoutées"))
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -477,7 +436,7 @@ class ClipothequeViewModel(
                 _events.emit(SnackbarMessage.Info("${kind.label} « ${name.trim()} » ajouté"))
                 onDone()
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -488,7 +447,7 @@ class ClipothequeViewModel(
                 _events.emit(SnackbarMessage.Info("Modification enregistrée"))
                 onDone()
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -498,7 +457,7 @@ class ClipothequeViewModel(
             repository.deleteMetaItem(item.id).onSuccess {
                 _events.emit(SnackbarMessage.Info("${item.kindEnum.label} « ${item.name} » supprimé"))
             }.onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }
         }
     }
@@ -510,12 +469,11 @@ class ClipothequeViewModel(
     ) {
         viewModelScope.launch {
             localPrefs.saveAppearance(themeMode, colorPalette, viewMode)
-            val exists = cloudPreferences.value != null
-            repository.savePreferences(themeMode, colorPalette, viewMode, exists).onFailure { error ->
-                _events.emit(SnackbarMessage.Info(userFriendlyFirestoreMessage(error)))
-            }
         }
     }
+
+    private fun localErrorMessage(error: Throwable): String =
+        error.message?.takeIf { it.isNotBlank() } ?: "Une erreur locale est survenue."
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5000L

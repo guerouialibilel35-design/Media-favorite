@@ -1,11 +1,6 @@
 package com.example.data
 
 import android.net.Uri
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 import java.util.Calendar
 import java.util.Locale
 
@@ -50,9 +45,10 @@ enum class DateFilter(val label: String) {
     MONTH("30 derniers jours"),
     OLDER("Plus d'un mois");
 
-    fun matches(timestamp: Timestamp?): Boolean {
+    fun matches(timestampMillis: Long): Boolean {
         if (this == ALL) return true
-        val millis = (timestamp ?: return false).toDate().time
+        if (timestampMillis <= 0L) return false
+        val millis = timestampMillis
         val now = System.currentTimeMillis()
         val startOfToday = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
@@ -95,11 +91,8 @@ enum class SearchMatchMode(val label: String) {
     OR("Au moins un (OU)"),
 }
 
-@Keep
-@IgnoreExtraProperties
 data class SavedVideo(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val title: String = "",
     val url: String = "",
     val platform: String = "Autre",
@@ -111,39 +104,24 @@ data class SavedVideo(
     val watchStatus: String = WatchStatus.TO_WATCH.name,
     val favorite: Boolean = false,
     val sortOrder: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
 ) {
     val statusEnum: WatchStatus
         get() = WatchStatus.fromRaw(watchStatus)
 }
 
-@Keep
-@IgnoreExtraProperties
 data class MetaItem(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val kind: String = MetaKind.TAG.name,
     val name: String = "",
     val colorHex: String = "#8B5CF6",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
 ) {
     val kindEnum: MetaKind
         get() = MetaKind.fromRaw(kind)
 }
-
-@Keep
-@IgnoreExtraProperties
-data class UserPreferences(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val themeMode: String = "DARK",
-    val colorPalette: String = "CORAIL",
-    val viewMode: String = "CARDS",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-)
 
 data class FilterState(
     val platforms: Set<String> = emptySet(),
@@ -283,9 +261,9 @@ object VideoUrlUtils {
         }
     }
 
-    fun formatRelativeDate(timestamp: Timestamp?): String {
-        if (timestamp == null) return "À l'instant"
-        val diffMs = (System.currentTimeMillis() - timestamp.toDate().time).coerceAtLeast(0L)
+    fun formatRelativeDate(timestampMillis: Long): String {
+        if (timestampMillis <= 0L) return "À l'instant"
+        val diffMs = (System.currentTimeMillis() - timestampMillis).coerceAtLeast(0L)
         val minutes = diffMs / 60_000L
         val hours = minutes / 60L
         val days = hours / 24L
