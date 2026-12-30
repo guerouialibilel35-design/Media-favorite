@@ -3,7 +3,10 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +58,43 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun getAppSigningSha1(context: Context): String = try {
+    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES,
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNATURES,
+        )
+    }
+    val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+    } else {
+        @Suppress("DEPRECATION")
+        pkgInfo.signatures?.firstOrNull()?.toByteArray()
+    } ?: return "indisponible"
+    val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+    digest.joinToString(":") { "%02X".format(it) }
+} catch (_: Exception) {
+    "indisponible"
+}
+
+private fun buildAuthDiagnostic(
+    context: Context,
+    clientId: String,
+    prefix: String,
+    detail: String?,
+): String {
+    val sha1 = getAppSigningSha1(context)
+    val shortClient = clientId.take(22)
+    val msg = detail?.takeIf { it.isNotBlank() } ?: "aucun détail"
+    return "$prefix\nDétail : $msg\nClient : $shortClient…\nSHA-1 APK : $sha1"
 }
 
 fun attemptAutoSignIn(
@@ -122,8 +162,8 @@ fun onGoogleSignInClicked(
         onAuthError("Configuration Google Sign-In manquante.")
         return
     }
-    if (clientId.startsWith("000000000000") || clientId.contains("xxxx", ignoreCase = true) || clientId.contains("placeholder", ignoreCase = true)) {
-        onAuthError("Configuration Firebase factice détectée. Ajoutez le secret GOOGLE_SERVICES_JSON dans GitHub Actions avant de générer l'APK.")
+    if (clientId.isBlank() || clientId.startsWith("000000000000") || clientId.contains("xxxx", ignoreCase = true) || clientId.contains("placeholder", ignoreCase = true)) {
+        onAuthError("Configuration Firebase factice ou vide détectée. Ajoutez le secret GOOGLE_SERVICES_JSON dans GitHub Actions avant de générer l'APK.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -143,11 +183,26 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+            onAuthError(
+                buildAuthDiagnostic(
+                    context = context,
+                    clientId = clientId,
+                    prefix = "Connexion Google annulée ou refusée par Play Services.",
+                    detail = e.message,
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Échec de la connexion Google.")
+            onAuthError(
+                buildAuthDiagnostic(
+                    context = context,
+                    clientId = clientId,
+                    prefix = "Échec (${e.javaClass.simpleName}).",
+                    detail = e.localizedMessage ?: e.message,
+                ),
+            )
         }
     }
 }
