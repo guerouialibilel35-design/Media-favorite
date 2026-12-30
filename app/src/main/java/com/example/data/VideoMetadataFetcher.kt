@@ -118,6 +118,10 @@ object VideoMetadataFetcher {
         """\s*([-|•/]|—|–)\s*(YouTube|TikTok|Instagram|X|Twitter|Twitch|Facebook|LinkedIn|Vimeo|Dailymotion|Reddit)\s*$""",
         RegexOption.IGNORE_CASE,
     )
+    private val FB_STATS_PREFIX_REGEX = Regex(
+        """^[\d.,\s]+[KMBkmb]?\s*(?:vues?|views?|réactions?|reactions?|j'aime|j’aime|likes?|commentaires?|comments?|partages?|shares?)(?:\s*[·•|,]\s*[\d.,\s]+[KMBkmb]?\s*(?:vues?|views?|réactions?|reactions?|j'aime|j’aime|likes?|commentaires?|comments?|partages?|shares?))*\s*[|•·—–-]\s*""",
+        RegexOption.IGNORE_CASE,
+    )
     private val TRAILING_HASHTAGS_REGEX = Regex("""(?:\s+#\S+){2,}\s*$""")
     private val GENERIC_TITLES = setOf(
         "youtube", "tiktok", "instagram", "twitter", "x", "facebook", "linkedin",
@@ -450,6 +454,10 @@ object VideoMetadataFetcher {
         val strippedSuffix = text.replace(STRIP_SUFFIX_REGEX, "").trim()
         if (strippedSuffix.length >= 3) {
             text = strippedSuffix
+        }
+        val strippedFbStats = text.replace(FB_STATS_PREFIX_REGEX, "").trim()
+        if (strippedFbStats.length >= 3) {
+            text = strippedFbStats
         }
         val strippedTags = text.replace(TRAILING_HASHTAGS_REGEX, "").trim()
         if (strippedTags.length >= 12) {

@@ -43,10 +43,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import com.example.BuildConfig
 import com.example.ui.LibraryStats
 import com.example.ui.theme.ColorPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
+import com.example.util.readLocalAppCheckDebugToken
 
 @Composable
 fun AppearanceScreen(
@@ -59,6 +75,10 @@ fun AppearanceScreen(
     onSelectViewMode: (VideoViewMode) -> Unit,
 ) {
     val watchedProgress = if (stats.total > 0) stats.watched.toFloat() / stats.total else 0f
+    val context = LocalContext.current
+    var debugToken by remember {
+        mutableStateOf(if (BuildConfig.DEBUG) readLocalAppCheckDebugToken(context) else null)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
@@ -374,6 +394,76 @@ fun AppearanceScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        // Debug-only App Check helper for registering this phone in Firebase Console without ADB
+        if (BuildConfig.DEBUG) {
+            item {
+                SectionCard("Activation IA sur ce téléphone (Debug)") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (debugToken != null) {
+                                "Copiez ce jeton puis collez-le dans Firebase Console → App Check → Applications → Gérer les jetons de débogage."
+                            } else {
+                                "Essayez d'abord une détection IA sur une vidéo pour générer le jeton, puis appuyez sur Actualiser."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (debugToken != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = debugToken.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val token = debugToken ?: return@Button
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Jeton App Check", token))
+                                        Toast.makeText(context, "Jeton copié !", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("copy_appcheck_token_button"),
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Copier le jeton")
+                                }
+                                OutlinedButton(
+                                    onClick = { debugToken = readLocalAppCheckDebugToken(context) },
+                                    modifier = Modifier.testTag("refresh_appcheck_token_button"),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { debugToken = readLocalAppCheckDebugToken(context) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("refresh_appcheck_token_button"),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Actualiser le jeton")
+                            }
+                        }
+                    }
                 }
             }
         }
