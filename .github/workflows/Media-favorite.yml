@@ -24,23 +24,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Accept Android SDK licenses
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-37" || sdkmanager "platform-tools"
+          SDK_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_BIN" ]; then
+            yes | "$SDK_BIN" --licenses > /dev/null 2>&1 || true
+          fi
+          echo "Using preinstalled Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
 
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Decoded debug.keystore from debug.keystore.base64"
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore \
@@ -49,33 +47,26 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated fallback debug.keystore"
           fi
-          ls -lh debug.keystore
 
       - name: Ensure gradlew is executable
-        run: chmod +x gradlew
-
-      - name: Verify google-services.json
         run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "ERROR: app/google-services.json missing"
-            exit 1
-          fi
-          echo "Found app/google-services.json"
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
 
       - name: Assemble debug APK
         run: |
           set -o pipefail
           ./gradlew :app:assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
-      - name: Show validation error on failure
+      - name: Show error details on failure
         if: failure()
         run: |
-          grep -n -E "WorkValidationException|Type 'PackageApplication'|Reason:|> Task :app:.*FAILED|FAILURE:|Execution failed|Caused by:|e: file://" build.log -A 10 | head -n 100 || tail -n 80 build.log
+          grep -n -E "WorkValidationException|Reason:|> Task .*FAILED|FAILURE:|Execution failed|Caused by:|e: file://" build.log -A 12 | head -n 120 || tail -n 80 build.log
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: app-debug
+          name: Clipotheque-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
