@@ -25,21 +25,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Assemble debug APK
-        id: gradle_build
-        continue-on-error: true
         run: |
           set -o pipefail
-          gradle assembleDebug -x validateSigningDebug --no-configuration-cache --rerun-tasks --console=plain --stacktrace 2>&1 | tee build.log
+          gradle assembleDebug --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
-      - name: Print exact failure
-        if: steps.gradle_build.outcome == 'failure'
+      - name: Show validation error on failure
+        if: failure()
         run: |
-          grep -n -E "FAILURE:|Caused by:|> Task .* FAILED|Execution failed|error:|Exception:" build.log | tail -n 35
-          exit 1
+          grep -n -E "WorkValidationException|Type 'PackageApplication'|> Task :app:packageDebug|Execution failed|Caused by:" build.log -A 8 | head -n 45
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
-        if: steps.gradle_build.outcome == 'success'
+        if: success()
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
