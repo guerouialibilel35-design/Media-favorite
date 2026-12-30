@@ -122,6 +122,10 @@ fun onGoogleSignInClicked(
         onAuthError("Configuration Google Sign-In manquante.")
         return
     }
+    if (clientId.startsWith("000000000000") || clientId.contains("xxxx", ignoreCase = true) || clientId.contains("placeholder", ignoreCase = true)) {
+        onAuthError("Configuration Firebase factice détectée. Ajoutez le secret GOOGLE_SERVICES_JSON dans GitHub Actions avant de générer l'APK.")
+        return
+    }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
