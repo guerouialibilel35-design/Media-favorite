@@ -65,12 +65,47 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GitHub secret."
-          else
-            echo "::warning::Secret GOOGLE_SERVICES_JSON manquant : la détection IA Firebase ne sera pas active dans cet APK."
-          fi
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          target = "app/google-services.json"
+          if not raw:
+              print("::warning::Secret GOOGLE_SERVICES_JSON manquant : la détection IA Firebase ne sera pas active dans cet APK.")
+              sys.exit(0)
+
+          # Strip UTF-8 BOM if present
+          raw = raw.lstrip("\ufeff").strip()
+
+          candidate = raw
+          if not candidate.startswith("{"):
+              try:
+                  decoded = base64.b64decode("".join(candidate.split())).decode("utf-8").lstrip("\ufeff").strip()
+                  if decoded.startswith("{"):
+                      candidate = decoded
+              except Exception:
+                  pass
+
+          try:
+              data = json.loads(candidate)
+          except Exception as exc:
+              print(f"::error::Le secret GOOGLE_SERVICES_JSON n'est pas un JSON valide ({exc}). Vérifiez que vous avez copié tout le fichier google-services.json.")
+              sys.exit(1)
+
+          clients = data.get("client", []) if isinstance(data, dict) else []
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in clients
+              if isinstance(c, dict)
+          ]
+          if "com.aistudio.clipotheque.vxqkrm" not in pkgs:
+              print(f"::error::google-services.json ne contient pas le package com.aistudio.clipotheque.vxqkrm (packages trouvés : {pkgs}).")
+              sys.exit(1)
+
+          with open(target, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print(f"Restored and validated {target} (project_id={data.get('project_info', {}).get('project_id')}).")
+          PY
 
       - name: Assemble debug APK
         run: |
@@ -89,15 +124,16 @@ jobs:
         if: failure()
         run: |
           if [ -f build.log ]; then
-            SUMMARY=$(grep -n -E "WorkValidationException|Reason:|> Task .*FAILED|FAILURE:|What went wrong:|Execution failed|Caused by:|e: file://" build.log -A 6 | head -n 80 || tail -n 60 build.log)
+            echo "=== RÉSUMÉ DE L'ERREUR ==="
+            SUMMARY=$(grep -n -E "FAILURE:|What went wrong:|Execution failed for task|Caused by:|e: file://" build.log -A 5 | head -n 60 || tail -n 60 build.log)
             echo "$SUMMARY"
             {
-              echo "## Build failure details"
+              echo "## Détails de l'erreur de build"
               echo '```'
               echo "$SUMMARY"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            FIRST_ERR=$(echo "$SUMMARY" | grep -m1 -E "FAILED|Execution failed|Caused by:|e: file://|Reason:" || echo "Check Build failure details summary")
+            FIRST_ERR=$(echo "$SUMMARY" | grep -m1 -E "Execution failed|Caused by:|e: file://|What went wrong:" || echo "Ouvrez le résumé du build")
             echo "::error::$FIRST_ERR"
           fi
 
