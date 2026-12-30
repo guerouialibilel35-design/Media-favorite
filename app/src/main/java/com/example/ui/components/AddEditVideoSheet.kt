@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +84,7 @@ fun AddEditVideoSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEdit = initialVideo != null
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
 
     var url by remember(initialVideo, prefillUrl) {
         mutableStateOf(initialVideo?.url ?: prefillUrl.orEmpty())
@@ -174,6 +176,7 @@ fun AddEditVideoSheet(
             titleDetectMessage = "Renforcement du titre via l'IA..."
             when (
                 val aiResult = AiVideoTitleDetector.detectTitle(
+                    context = context,
                     url = resolvedUrl,
                     platform = platform,
                     rawTitle = if (force && title.isNotBlank() && title != suggestedFallbackTitle) title else webTitle,

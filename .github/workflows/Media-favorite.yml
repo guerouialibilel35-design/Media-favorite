@@ -61,6 +61,17 @@ jobs:
             echo "Using cached debug.keystore"
           fi
 
+      - name: Restore google-services.json (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub secret."
+          else
+            echo "::warning::Secret GOOGLE_SERVICES_JSON manquant : la détection IA Firebase ne sera pas active dans cet APK."
+          fi
+
       - name: Assemble debug APK
         run: |
           set -o pipefail

@@ -1,6 +1,8 @@
 package com.example.data
 
+import android.content.Context
 import android.util.Log
+import com.example.util.ensureFirebaseInitialized
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -113,6 +115,7 @@ object AiVideoTitleDetector {
     }
 
     suspend fun detectTitle(
+        context: Context,
         url: String,
         platform: String,
         rawTitle: String = "",
@@ -120,6 +123,12 @@ object AiVideoTitleDetector {
         rawCreator: String = "",
         sharedCaption: String = "",
     ): AiTitleDetectionResult {
+        if (!ensureFirebaseInitialized(context)) {
+            return AiTitleDetectionResult.Error(
+                "Firebase absent de cet APK (exportez depuis AI Studio ou ajoutez le secret GOOGLE_SERVICES_JSON sur GitHub).",
+            )
+        }
+
         val prompt = buildString {
             appendLine("Tu es un assistant qui extrait et nettoie le titre d'une vidéo à partir des informations disponibles.")
             appendLine("Règles strictes :")
@@ -161,10 +170,22 @@ object AiVideoTitleDetector {
             AiTitleDetectionResult.Error("Délai d'analyse IA dépassé.")
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "FirebaseApp unavailable during AI detection", e)
+            AiTitleDetectionResult.Error(
+                "Firebase non initialisé dans cet APK (exportez depuis AI Studio ou ajoutez GOOGLE_SERVICES_JSON sur GitHub).",
+            )
         } catch (e: Exception) {
             Log.e(TAG, "AI title detection failed", e)
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Erreur lors de l'analyse IA."
-            AiTitleDetectionResult.Error(detail)
+            val raw = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Erreur lors de l'analyse IA."
+            val friendly = when {
+                raw.contains("AppCheck", ignoreCase = true) ||
+                    raw.contains("app check", ignoreCase = true) ||
+                    raw.contains("403") ->
+                    "App Check refusé sur cet APK (utilisez l'aperçu/APK AI Studio pour l'IA)."
+                else -> raw
+            }
+            AiTitleDetectionResult.Error(friendly)
         }
     }
 }

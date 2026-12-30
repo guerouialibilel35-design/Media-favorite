@@ -16,10 +16,40 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun hasFirebaseConfigResources(context: Context): Boolean {
+    val resId = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+    return resId != 0 && runCatching { context.getString(resId).isNotBlank() }.getOrDefault(false)
+}
+
+fun ensureFirebaseInitialized(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
+    return try {
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            true
+        } else {
+            if (!hasFirebaseConfigResources(appContext)) {
+                Log.e(
+                    TAG,
+                    "google_app_id string resource missing — app/google-services.json was not bundled in this build.",
+                )
+                return false
+            }
+            val app = FirebaseApp.initializeApp(appContext)
+            if (app == null) {
+                Log.e(TAG, "FirebaseApp.initializeApp returned null despite google_app_id resource.")
+            }
+            app != null
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize FirebaseApp", e)
+        false
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseInitialized(context)) {
+            return
         }
 
         if (BuildConfig.DEBUG) {
