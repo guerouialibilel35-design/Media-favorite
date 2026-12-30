@@ -17,12 +17,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,9 +38,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,15 +53,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.SavedVideo
 import com.example.data.StarterTagSuggestions
+import com.example.data.VideoMetadataFetcher
 import com.example.data.VideoUrlUtils
 import com.example.data.WatchStatus
 import com.example.ui.theme.platformBrandColor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddEditVideoSheet(
     initialVideo: SavedVideo?,
     prefillUrl: String? = null,
+    prefillTitle: String? = null,
     availablePlatforms: List<String>,
     availableGenres: List<String>,
     availableTags: List<String>,
@@ -67,11 +76,19 @@ fun AddEditVideoSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEdit = initialVideo != null
+    val scope = rememberCoroutineScope()
 
     var url by remember(initialVideo, prefillUrl) {
         mutableStateOf(initialVideo?.url ?: prefillUrl.orEmpty())
     }
-    var title by remember(initialVideo) { mutableStateOf(initialVideo?.title.orEmpty()) }
+    var title by remember(initialVideo, prefillTitle) {
+        mutableStateOf(initialVideo?.title ?: prefillTitle.orEmpty())
+    }
+    var titleEditedByUser by remember(initialVideo) { mutableStateOf(initialVideo != null) }
+    var lastFetchedUrl by remember(initialVideo) { mutableStateOf(initialVideo?.url.orEmpty()) }
+    var isFetchingTitle by remember { mutableStateOf(false) }
+    var titleDetectMessage by remember { mutableStateOf<String?>(null) }
+
     var platform by remember(initialVideo, prefillUrl) {
         mutableStateOf(
             initialVideo?.platform
@@ -101,6 +118,51 @@ fun AddEditVideoSheet(
 
     val quickTags = remember(availableTags) {
         (availableTags + StarterTagSuggestions).distinct().take(12)
+    }
+
+    suspend fun detectMetadata(rawUrl: String, force: Boolean) {
+        val candidate = VideoUrlUtils.normalizeUrl(VideoUrlUtils.extractFirstUrl(rawUrl) ?: rawUrl)
+        if (!VideoUrlUtils.isValidHttpUrl(candidate)) {
+            if (force) titleDetectMessage = "Entrez d'abord un lien vidéo valide."
+            return
+        }
+        if (!force && candidate == lastFetchedUrl) return
+        if (!force && (isEdit || titleEditedByUser)) return
+
+        lastFetchedUrl = candidate
+        isFetchingTitle = true
+        titleDetectMessage = "Détection automatique du titre..."
+        try {
+            val metadata = VideoMetadataFetcher.fetchMetadata(candidate)
+            if (metadata != null) {
+                if (force || !titleEditedByUser || title.isBlank()) {
+                    title = metadata.title.take(140)
+                    titleEditedByUser = false
+                    validationError = null
+                }
+                if (metadata.creator.isNotBlank() && (creator.isBlank() || force)) {
+                    creator = metadata.creator.take(80)
+                }
+                titleDetectMessage = "Titre détecté automatiquement"
+            } else {
+                titleDetectMessage = "Titre introuvable automatiquement — saisissez-le"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            titleDetectMessage = "Détection impossible — vérifiez votre connexion"
+        } finally {
+            isFetchingTitle = false
+        }
+    }
+
+    LaunchedEffect(url) {
+        val candidate = VideoUrlUtils.normalizeUrl(VideoUrlUtils.extractFirstUrl(url) ?: url)
+        if (!VideoUrlUtils.isValidHttpUrl(candidate)) return@LaunchedEffect
+        if (isEdit || titleEditedByUser) return@LaunchedEffect
+        if (candidate == lastFetchedUrl) return@LaunchedEffect
+        delay(650L)
+        detectMetadata(url, force = false)
     }
 
     ModalBottomSheet(
@@ -163,17 +225,55 @@ fun AddEditVideoSheet(
                     .testTag("video_url_input"),
             )
 
-            // Title Field
+            // Title Field with automatic detection status and manual refresh button
             OutlinedTextField(
                 value = title,
                 onValueChange = {
                     title = it.take(140)
+                    titleEditedByUser = it.isNotBlank()
+                    titleDetectMessage = null
                     validationError = null
                 },
                 label = { Text("Titre de la vidéo *") },
                 leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
+                trailingIcon = {
+                    if (isFetchingTitle) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        IconButton(
+                            onClick = { scope.launch { detectMetadata(url, force = true) } },
+                            modifier = Modifier.testTag("detect_title_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "Détecter le titre automatiquement",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                },
                 singleLine = true,
-                supportingText = { Text("${title.length}/140") },
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = titleDetectMessage ?: "Détection auto depuis le lien",
+                            color = if (titleDetectMessage == "Titre détecté automatiquement") {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("${title.length}/140")
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("video_title_input"),

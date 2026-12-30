@@ -84,13 +84,18 @@ private enum class AppTab(
     THEMES("Thèmes", Icons.Rounded.Palette, Icons.Outlined.Palette),
 }
 
+private data class SharedVideoPayload(
+    val url: String,
+    val title: String? = null,
+)
+
 class MainActivity : ComponentActivity() {
-    private var incomingSharedUrl = mutableStateOf<String?>(null)
+    private var incomingShared = mutableStateOf<SharedVideoPayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        incomingSharedUrl.value = extractSharedUrl(intent)
+        incomingShared.value = extractSharedPayload(intent)
 
         setContent {
             val context = LocalContext.current
@@ -105,8 +110,8 @@ class MainActivity : ComponentActivity() {
                 ClipothequeApp(
                     localPrefs = localPrefs,
                     appearance = appearance,
-                    sharedUrl = incomingSharedUrl.value,
-                    onConsumeSharedUrl = { incomingSharedUrl.value = null },
+                    sharedPayload = incomingShared.value,
+                    onConsumeShared = { incomingShared.value = null },
                 )
             }
         }
@@ -115,15 +120,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractSharedUrl(intent)?.let { incomingSharedUrl.value = it }
+        extractSharedPayload(intent)?.let { incomingShared.value = it }
     }
 
-    private fun extractSharedUrl(intent: android.content.Intent?): String? {
-        if (intent?.action == android.content.Intent.ACTION_SEND && intent.type == "text/plain") {
-            val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
-            return VideoUrlUtils.extractFirstUrl(text) ?: text?.trim()?.takeIf { it.isNotEmpty() }
+    private fun extractSharedPayload(intent: android.content.Intent?): SharedVideoPayload? {
+        if (intent?.action != android.content.Intent.ACTION_SEND || intent.type != "text/plain") {
+            return null
         }
-        return null
+        val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty()
+        val url = VideoUrlUtils.extractFirstUrl(text) ?: text.trim().takeIf { it.isNotEmpty() } ?: return null
+        val subject = intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
+        val textWithoutUrl = text.replace(url, "").trim()
+            .trim('"', '\'', '-', '—', '–', ':', ' ')
+            .takeIf { it.length >= 3 && !it.startsWith("http", ignoreCase = true) }
+        return SharedVideoPayload(
+            url = url,
+            title = (subject ?: textWithoutUrl)?.take(140),
+        )
     }
 }
 
@@ -131,8 +146,8 @@ class MainActivity : ComponentActivity() {
 private fun ClipothequeApp(
     localPrefs: LocalPreferencesStore,
     appearance: CachedAppearance,
-    sharedUrl: String?,
-    onConsumeSharedUrl: () -> Unit,
+    sharedPayload: SharedVideoPayload?,
+    onConsumeShared: () -> Unit,
 ) {
     val viewModel: ClipothequeViewModel = viewModel(
         factory = viewModelFactory {
@@ -172,17 +187,19 @@ private fun ClipothequeApp(
     var showAddEditSheet by remember { mutableStateOf(false) }
     var editingVideo by remember { mutableStateOf<SavedVideo?>(null) }
     var prefillUrl by remember { mutableStateOf<String?>(null) }
+    var prefillTitle by remember { mutableStateOf<String?>(null) }
     var showLibraryFilterSheet by remember { mutableStateOf(false) }
     var showSearchFilterSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(sharedUrl) {
-        if (!sharedUrl.isNullOrBlank()) {
+    LaunchedEffect(sharedPayload) {
+        if (sharedPayload != null) {
             editingVideo = null
-            prefillUrl = sharedUrl
+            prefillUrl = sharedPayload.url
+            prefillTitle = sharedPayload.title
             showAddEditSheet = true
-            onConsumeSharedUrl()
+            onConsumeShared()
         }
     }
 
@@ -396,6 +413,7 @@ private fun ClipothequeApp(
         AddEditVideoSheet(
             initialVideo = editingVideo,
             prefillUrl = prefillUrl,
+            prefillTitle = prefillTitle,
             availablePlatforms = availablePlatforms,
             availableGenres = availableGenres,
             availableTags = availableTags,
@@ -404,12 +422,14 @@ private fun ClipothequeApp(
                 showAddEditSheet = false
                 editingVideo = null
                 prefillUrl = null
+                prefillTitle = null
             },
             onSave = { video ->
                 viewModel.saveVideo(video, isEdit = editingVideo != null) {
                     showAddEditSheet = false
                     editingVideo = null
                     prefillUrl = null
+                    prefillTitle = null
                 }
             },
         )
