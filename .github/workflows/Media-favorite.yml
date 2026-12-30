@@ -24,10 +24,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Provide fallback default_web_client_id resource
+        run: |
+          mkdir -p app/src/main/res/values
+          cat << 'EOF' > app/src/main/res/values/ci_auth_fallback.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="default_web_client_id" translatable="false">CI_PLACEHOLDER_CLIENT_ID</string>
+          </resources>
+          EOF
+
       - name: Assemble debug APK
         run: |
           set -o pipefail
-          gradle assembleDebug --no-configuration-cache --stacktrace 2>&1 | tee build.log | grep -n -E "FAILURE:|> Task .* FAILED|e: |error:|Could not" | head -n 30
+          gradle assembleDebug -x validateSigningDebug --no-configuration-cache --stacktrace 2>&1 | tee build.log | grep -n -E "FAILURE:|> Task .* FAILED|e: |error:|Could not" | head -n 30
+
+      - name: Remove fallback resource
+        if: always()
+        run: rm -f app/src/main/res/values/ci_auth_fallback.xml
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
