@@ -433,7 +433,10 @@ fun VideoCardRich(
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        IconButton(onClick = onDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_video_${video.id}"),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Supprimer",
@@ -484,94 +487,118 @@ fun VideoCardCompact(
             .clickable { openVideoUrl(context, video.url) }
             .testTag("video_compact_${video.id}"),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(48.dp)
-                    .clip(CircleShape)
-                    .background(brandColor),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = highlightKeywords(video.title, highlightTerms),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(42.dp)
+                        .clip(CircleShape)
+                        .background(brandColor),
                 )
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = video.platform,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = brandColor,
+                        text = highlightKeywords(video.title, highlightTerms),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "· ${video.genre}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (video.tags.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            text = "· #${video.tags.first()}",
+                            text = video.platform,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = brandColor,
+                        )
+                        Text(
+                            text = "· ${video.genre}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (video.tags.isNotEmpty()) {
+                            Text(
+                                text = "· #${video.tags.first()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${video.statusEnum.shortLabel} · ${VideoUrlUtils.formatRelativeDate(video.createdAt)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                    )
+                }
+                if (reorderMode) {
+                    IconButton(onClick = onMoveUp, enabled = canMoveUp) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Monter", modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(onClick = onMoveDown, enabled = canMoveDown) {
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Descendre", modifier = Modifier.size(19.dp))
                     }
                 }
-                Text(
-                    text = "${video.statusEnum.shortLabel} · ${VideoUrlUtils.formatRelativeDate(video.createdAt)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                )
             }
-            if (reorderMode) {
-                IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Monter", modifier = Modifier.size(19.dp))
-                }
-                IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Descendre", modifier = Modifier.size(19.dp))
-                }
-            } else {
-                IconButton(onClick = onCycleStatus) {
-                    Icon(
-                        imageVector = if (video.statusEnum == WatchStatus.WATCHED) {
-                            Icons.Rounded.CheckCircle
-                        } else {
-                            Icons.Rounded.Schedule
-                        },
-                        contentDescription = video.statusEnum.label,
-                        tint = statusColor,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onToggleFavorite) {
-                    Icon(
-                        imageVector = if (video.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Favori",
-                        tint = if (video.favorite) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Modifier",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+            if (!reorderMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onCycleStatus) {
+                        Icon(
+                            imageVector = if (video.statusEnum == WatchStatus.WATCHED) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.Schedule
+                            },
+                            contentDescription = video.statusEnum.label,
+                            tint = statusColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            imageVector = if (video.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favori",
+                            tint = if (video.favorite) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(onClick = onEdit) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Modifier",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_compact_${video.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Supprimer",
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -583,6 +610,7 @@ fun VideoGridTile(
     video: SavedVideo,
     onToggleFavorite: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -686,6 +714,17 @@ fun VideoGridTile(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = "Modifier",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_grid_${video.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Supprimer",
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                             modifier = Modifier.size(18.dp),
                         )
                     }

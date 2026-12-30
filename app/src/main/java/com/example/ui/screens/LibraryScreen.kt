@@ -456,6 +456,7 @@ fun LibraryScreen(
                                                 video = video,
                                                 onToggleFavorite = { onToggleFavorite(video) },
                                                 onEdit = { onEditVideo(video) },
+                                                onDelete = { onDeleteVideo(video) },
                                                 modifier = Modifier.weight(1f),
                                             )
                                         }

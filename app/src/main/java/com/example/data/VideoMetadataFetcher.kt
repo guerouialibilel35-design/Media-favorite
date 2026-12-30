@@ -15,8 +15,21 @@ import org.json.JSONObject
 data class DetectedVideoMetadata(
     val title: String,
     val creator: String = "",
+    val description: String = "",
+    val resolvedUrl: String = "",
     val source: String = "",
 )
+
+data class VideoMetadataContext(
+    val resolvedUrl: String,
+    val title: String = "",
+    val creator: String = "",
+    val description: String = "",
+    val source: String = "",
+) {
+    val hasCleanTitle: Boolean
+        get() = title.isNotBlank() && !VideoMetadataFetcher.isTitleWeakOrGeneric(title)
+}
 
 object VideoMetadataFetcher {
     private const val CONNECT_TIMEOUT_MS = 6_000
@@ -46,6 +59,30 @@ object VideoMetadataFetcher {
         """<title[^>]*>(.*?)</title>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
+    private val OG_DESC_REGEX_1 = Regex(
+        """<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val OG_DESC_REGEX_2 = Regex(
+        """<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val META_DESC_REGEX_1 = Regex(
+        """<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val META_DESC_REGEX_2 = Regex(
+        """<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val TWITTER_DESC_REGEX_1 = Regex(
+        """<meta[^>]+name=["']twitter:description["'][^>]+content=["']([^"']+)["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val TWITTER_DESC_REGEX_2 = Regex(
+        """<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:description["']""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
     private val AUTHOR_META_REGEX_1 = Regex(
         """<meta[^>]+name=["']author["'][^>]+content=["']([^"']+)["']""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
@@ -58,8 +95,41 @@ object VideoMetadataFetcher {
         """\s*([-|•/]|—|–)\s*(YouTube|TikTok|Instagram|X|Twitter|Twitch|Facebook|LinkedIn|Vimeo|Dailymotion|Reddit)\s*$""",
         RegexOption.IGNORE_CASE,
     )
+    private val GENERIC_TITLES = setOf(
+        "youtube", "tiktok", "instagram", "twitter", "x", "facebook", "linkedin",
+        "twitch", "vimeo", "dailymotion", "reddit", "just a moment...",
+        "tiktok - make your day", "log in to facebook", "login • instagram",
+        "watch this reel", "video", "vidéo", "home / x", "sign in", "connexion",
+    )
 
-    suspend fun fetchMetadata(rawUrl: String): DetectedVideoMetadata? = withContext(Dispatchers.IO) {
+    fun isTitleWeakOrGeneric(title: String): Boolean {
+        val trimmed = title.trim()
+        if (trimmed.length < 4) return true
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower in GENERIC_TITLES) return true
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return true
+        if (lower.startsWith("tiktok -") || lower.startsWith("instagram:")) return true
+        if (lower.startsWith("log in") || lower.startsWith("sign in") || lower.startsWith("before you continue")) {
+            return true
+        }
+        val hashtagCount = trimmed.count { it == '#' }
+        if (hashtagCount >= 3 || trimmed.length > 105) return true
+        return false
+    }
+
+    suspend fun fetchMetadata(rawUrl: String): DetectedVideoMetadata? {
+        val context = fetchMetadataContext(rawUrl) ?: return null
+        if (context.title.isBlank()) return null
+        return DetectedVideoMetadata(
+            title = context.title,
+            creator = context.creator,
+            description = context.description,
+            resolvedUrl = context.resolvedUrl,
+            source = context.source,
+        )
+    }
+
+    suspend fun fetchMetadataContext(rawUrl: String): VideoMetadataContext? = withContext(Dispatchers.IO) {
         val normalized = VideoUrlUtils.normalizeUrl(VideoUrlUtils.extractFirstUrl(rawUrl) ?: rawUrl)
         if (!VideoUrlUtils.isValidHttpUrl(normalized)) return@withContext null
 
@@ -69,7 +139,15 @@ object VideoMetadataFetcher {
         // 1. Try fast official oEmbed endpoints for supported platforms
         val oEmbedUrl = buildOEmbedUrl(host, normalized)
         if (oEmbedUrl != null) {
-            fetchOEmbed(oEmbedUrl, sourceLabel = "oEmbed")?.let { return@withContext it }
+            fetchOEmbed(oEmbedUrl, sourceLabel = "oEmbed")?.let {
+                return@withContext VideoMetadataContext(
+                    resolvedUrl = normalized,
+                    title = it.title,
+                    creator = it.creator,
+                    description = it.description,
+                    source = it.source,
+                )
+            }
         }
 
         // 2. Resolve redirects once (helps short links like vm.tiktok.com, youtu.be, fb.watch, dai.ly)
@@ -80,18 +158,39 @@ object VideoMetadataFetcher {
         if (resolvedUrl != normalized) {
             val resolvedOEmbed = buildOEmbedUrl(resolvedHost, resolvedUrl)
             if (resolvedOEmbed != null && resolvedOEmbed != oEmbedUrl) {
-                fetchOEmbed(resolvedOEmbed, sourceLabel = "oEmbed")?.let { return@withContext it }
+                fetchOEmbed(resolvedOEmbed, sourceLabel = "oEmbed")?.let {
+                    return@withContext VideoMetadataContext(
+                        resolvedUrl = resolvedUrl,
+                        title = it.title,
+                        creator = it.creator,
+                        description = it.description,
+                        source = it.source,
+                    )
+                }
             }
         }
 
-        // 3. Parse Open Graph / Twitter / <title> from page HTML
-        if (!html.isNullOrBlank()) {
-            parseHtmlMetadata(html)?.let { return@withContext it }
+        // 3. Parse Open Graph / Twitter / <title> + description from page HTML
+        val htmlContext = if (!html.isNullOrBlank()) parseHtmlContext(resolvedUrl, html) else null
+        if (htmlContext != null && htmlContext.title.isNotBlank()) {
+            return@withContext htmlContext
         }
 
         // 4. Fallback to noembed aggregator
         val encoded = encodeUrl(resolvedUrl)
-        fetchOEmbed("https://noembed.com/embed?url=$encoded", sourceLabel = "noembed")
+        val noembed = fetchOEmbed("https://noembed.com/embed?url=$encoded", sourceLabel = "noembed")
+        if (noembed != null) {
+            return@withContext VideoMetadataContext(
+                resolvedUrl = resolvedUrl,
+                title = noembed.title,
+                creator = noembed.creator.ifBlank { htmlContext?.creator.orEmpty() },
+                description = noembed.description.ifBlank { htmlContext?.description.orEmpty() },
+                source = noembed.source,
+            )
+        }
+
+        // Return whatever partial context we gathered (resolved URL, description, author) so AI can analyze it
+        htmlContext ?: VideoMetadataContext(resolvedUrl = resolvedUrl)
     }
 
     private fun buildOEmbedUrl(host: String, url: String): String? {
@@ -128,13 +227,15 @@ object VideoMetadataFetcher {
             if (connection.responseCode !in 200..299) return null
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
+            val htmlSnippet = json.optString("html").takeIf { it.isNotBlank() }?.let { extractTextFromHtmlSnippet(it) }.orEmpty()
             val rawTitle = json.optString("title").takeIf { it.isNotBlank() }
-                ?: json.optString("html").takeIf { it.isNotBlank() }?.let { extractTextFromHtmlSnippet(it) }
+                ?: htmlSnippet.takeIf { it.isNotBlank() }
             val title = cleanTitle(rawTitle) ?: return null
             val author = json.optString("author_name").trim().let { cleanCreator(it) }
             DetectedVideoMetadata(
                 title = title,
                 creator = author,
+                description = htmlSnippet.take(500),
                 source = sourceLabel,
             )
         } catch (_: Exception) {
@@ -193,7 +294,6 @@ object VideoMetadataFetcher {
                 if (read <= 0) break
                 output.write(buffer, 0, read)
                 total += read
-                // Stop early once </head> has been received
                 if (total > 2048) {
                     val chunk = String(buffer, 0, read, Charsets.UTF_8)
                     if (chunk.contains("</head>", ignoreCase = true)) break
@@ -203,19 +303,32 @@ object VideoMetadataFetcher {
         return output.toString(Charsets.UTF_8.name())
     }
 
-    private fun parseHtmlMetadata(html: String): DetectedVideoMetadata? {
+    private fun parseHtmlContext(resolvedUrl: String, html: String): VideoMetadataContext {
         val rawTitle = OG_TITLE_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: OG_TITLE_REGEX_2.find(html)?.groupValues?.getOrNull(1)
             ?: TWITTER_TITLE_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: TWITTER_TITLE_REGEX_2.find(html)?.groupValues?.getOrNull(1)
             ?: HTML_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1)
-        val title = cleanTitle(rawTitle) ?: return null
+        val rawDesc = OG_DESC_REGEX_1.find(html)?.groupValues?.getOrNull(1)
+            ?: OG_DESC_REGEX_2.find(html)?.groupValues?.getOrNull(1)
+            ?: TWITTER_DESC_REGEX_1.find(html)?.groupValues?.getOrNull(1)
+            ?: TWITTER_DESC_REGEX_2.find(html)?.groupValues?.getOrNull(1)
+            ?: META_DESC_REGEX_1.find(html)?.groupValues?.getOrNull(1)
+            ?: META_DESC_REGEX_2.find(html)?.groupValues?.getOrNull(1)
         val rawAuthor = AUTHOR_META_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: AUTHOR_META_REGEX_2.find(html)?.groupValues?.getOrNull(1)
+
+        val title = cleanTitle(rawTitle).orEmpty()
+        val description = rawDesc
+            ?.let { decodeHtmlEntities(it).replace(Regex("\\s+"), " ").trim().take(600) }
+            .orEmpty()
         val author = rawAuthor?.let { cleanCreator(decodeHtmlEntities(it)) }.orEmpty()
-        return DetectedVideoMetadata(
+
+        return VideoMetadataContext(
+            resolvedUrl = resolvedUrl,
             title = title,
             creator = author,
+            description = description,
             source = "page",
         )
     }
@@ -233,11 +346,8 @@ object VideoMetadataFetcher {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (text.isBlank()) return null
-        // Filter generic login/cookie wall titles
         val lower = text.lowercase(Locale.ROOT)
-        if (lower in setOf("youtube", "tiktok", "instagram", "twitter", "x", "facebook", "linkedin", "just a moment...")) {
-            return null
-        }
+        if (lower in GENERIC_TITLES) return null
         val stripped = text.replace(STRIP_SUFFIX_REGEX, "").trim()
         if (stripped.length >= 3) {
             text = stripped
@@ -245,10 +355,7 @@ object VideoMetadataFetcher {
         return text.take(140)
     }
 
-    private fun cleanCreator(raw: String): String {
-        val cleaned = raw.trim().take(80)
-        return cleaned
-    }
+    private fun cleanCreator(raw: String): String = raw.trim().take(80)
 
     private fun decodeHtmlEntities(input: String): String = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

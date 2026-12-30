@@ -72,6 +72,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.theme.ClipothequeTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
+import com.example.util.configureAppCheck
 
 private enum class AppTab(
     val label: String,
@@ -94,6 +95,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModels, or AI calls
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         incomingShared.value = extractSharedPayload(intent)
 
@@ -410,10 +413,14 @@ private fun ClipothequeApp(
     }
 
     if (showAddEditSheet) {
+        val suggestedFallbackTitle = remember(allVideos, editingVideo) {
+            editingVideo?.title?.takeIf { it.isNotBlank() } ?: viewModel.nextVideoTitle()
+        }
         AddEditVideoSheet(
             initialVideo = editingVideo,
             prefillUrl = prefillUrl,
             prefillTitle = prefillTitle,
+            suggestedFallbackTitle = suggestedFallbackTitle,
             availablePlatforms = availablePlatforms,
             availableGenres = availableGenres,
             availableTags = availableTags,
@@ -426,6 +433,15 @@ private fun ClipothequeApp(
             },
             onSave = { video ->
                 viewModel.saveVideo(video, isEdit = editingVideo != null) {
+                    showAddEditSheet = false
+                    editingVideo = null
+                    prefillUrl = null
+                    prefillTitle = null
+                }
+            },
+            onDelete = editingVideo?.let { videoToDelete ->
+                {
+                    viewModel.deleteVideo(videoToDelete)
                     showAddEditSheet = false
                     editingVideo = null
                     prefillUrl = null

@@ -332,14 +332,30 @@ class ClipothequeViewModel(
         _searchMatchMode.value = SearchMatchMode.AND
     }
 
+    fun nextVideoTitle(): String {
+        val videos = allVideos.value
+        val maxNumbered = videos.mapNotNull { video ->
+            NUMBERED_TITLE_REGEX.matchEntire(video.title.trim())
+                ?.groupValues?.getOrNull(1)
+                ?.toIntOrNull()
+        }.maxOrNull() ?: 0
+        val nextNumber = maxOf(videos.size, maxNumbered) + 1
+        return "Vidéo $nextNumber"
+    }
+
     fun saveVideo(video: SavedVideo, isEdit: Boolean, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
+            val finalVideo = if (video.title.isBlank()) {
+                video.copy(title = nextVideoTitle())
+            } else {
+                video
+            }
             val result = if (isEdit) {
-                repository.updateVideo(video)
+                repository.updateVideo(finalVideo)
             } else {
                 val nextOrder = (allVideos.value.maxOfOrNull { it.sortOrder } ?: -1L) + 1L
-                repository.addVideo(video.copy(sortOrder = nextOrder))
+                repository.addVideo(finalVideo.copy(sortOrder = nextOrder))
             }
             _isBusy.value = false
             result.onSuccess {
@@ -477,5 +493,6 @@ class ClipothequeViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5000L
+        val NUMBERED_TITLE_REGEX = Regex("^Vidéo\\s+(\\d+)$", RegexOption.IGNORE_CASE)
     }
 }

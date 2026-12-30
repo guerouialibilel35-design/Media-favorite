@@ -17,8 +17,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Link
@@ -51,6 +52,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.ButtonDefaults
+import com.example.data.AiTitleDetectionResult
+import com.example.data.AiVideoTitleDetector
 import com.example.data.SavedVideo
 import com.example.data.StarterTagSuggestions
 import com.example.data.VideoMetadataFetcher
@@ -67,12 +71,14 @@ fun AddEditVideoSheet(
     initialVideo: SavedVideo?,
     prefillUrl: String? = null,
     prefillTitle: String? = null,
+    suggestedFallbackTitle: String,
     availablePlatforms: List<String>,
     availableGenres: List<String>,
     availableTags: List<String>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (SavedVideo) -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEdit = initialVideo != null
@@ -88,6 +94,8 @@ fun AddEditVideoSheet(
     var lastFetchedUrl by remember(initialVideo) { mutableStateOf(initialVideo?.url.orEmpty()) }
     var isFetchingTitle by remember { mutableStateOf(false) }
     var titleDetectMessage by remember { mutableStateOf<String?>(null) }
+    var titleDetectIsError by remember { mutableStateOf(false) }
+    var titleDetectIsSuccess by remember { mutableStateOf(false) }
 
     var platform by remember(initialVideo, prefillUrl) {
         mutableStateOf(
@@ -123,7 +131,11 @@ fun AddEditVideoSheet(
     suspend fun detectMetadata(rawUrl: String, force: Boolean) {
         val candidate = VideoUrlUtils.normalizeUrl(VideoUrlUtils.extractFirstUrl(rawUrl) ?: rawUrl)
         if (!VideoUrlUtils.isValidHttpUrl(candidate)) {
-            if (force) titleDetectMessage = "Entrez d'abord un lien vidéo valide."
+            if (force) {
+                titleDetectIsError = true
+                titleDetectIsSuccess = false
+                titleDetectMessage = "Entrez d'abord un lien vidéo valide."
+            }
             return
         }
         if (!force && candidate == lastFetchedUrl) return
@@ -131,26 +143,101 @@ fun AddEditVideoSheet(
 
         lastFetchedUrl = candidate
         isFetchingTitle = true
-        titleDetectMessage = "Détection automatique du titre..."
+        titleDetectIsError = false
+        titleDetectIsSuccess = false
+        titleDetectMessage = "Analyse du lien et détection du titre..."
         try {
-            val metadata = VideoMetadataFetcher.fetchMetadata(candidate)
-            if (metadata != null) {
-                if (force || !titleEditedByUser || title.isBlank()) {
-                    title = metadata.title.take(140)
+            val webContext = VideoMetadataFetcher.fetchMetadataContext(candidate)
+            val resolvedUrl = webContext?.resolvedUrl ?: candidate
+            val webTitle = webContext?.title.orEmpty()
+            val webCreator = webContext?.creator.orEmpty()
+            val webDescription = webContext?.description.orEmpty()
+            val sharedHint = prefillTitle.orEmpty()
+
+            if (webTitle.isNotBlank() && (force || !titleEditedByUser || title.isBlank())) {
+                title = webTitle.take(140)
+                titleEditedByUser = false
+                validationError = null
+            }
+            if (webCreator.isNotBlank() && (creator.isBlank() || force)) {
+                creator = webCreator.take(80)
+            }
+
+            val shouldCallAi = force || webContext == null || !webContext.hasCleanTitle
+            if (!shouldCallAi && webTitle.isNotBlank()) {
+                titleDetectIsSuccess = true
+                titleDetectIsError = false
+                titleDetectMessage = "Titre détecté automatiquement"
+                return
+            }
+
+            titleDetectMessage = "Renforcement du titre via l'IA..."
+            when (
+                val aiResult = AiVideoTitleDetector.detectTitle(
+                    url = resolvedUrl,
+                    platform = platform,
+                    rawTitle = if (force && title.isNotBlank() && title != suggestedFallbackTitle) title else webTitle,
+                    rawDescription = webDescription,
+                    rawCreator = webCreator.ifBlank { creator },
+                    sharedCaption = sharedHint,
+                )
+            ) {
+                is AiTitleDetectionResult.Found -> {
+                    title = aiResult.title.take(140)
+                    if (aiResult.creator.isNotBlank() && (creator.isBlank() || force)) {
+                        creator = aiResult.creator.take(80)
+                    }
                     titleEditedByUser = false
                     validationError = null
+                    titleDetectIsSuccess = true
+                    titleDetectIsError = false
+                    titleDetectMessage = "Titre détecté et affiné par l'IA"
                 }
-                if (metadata.creator.isNotBlank() && (creator.isBlank() || force)) {
-                    creator = metadata.creator.take(80)
+                AiTitleDetectionResult.NotFound -> {
+                    if (webTitle.isNotBlank()) {
+                        title = webTitle.take(140)
+                        titleDetectIsSuccess = true
+                        titleDetectIsError = false
+                        titleDetectMessage = "Titre détecté automatiquement"
+                    } else if (title.isBlank()) {
+                        title = suggestedFallbackTitle
+                        titleEditedByUser = false
+                        validationError = null
+                        titleDetectIsSuccess = false
+                        titleDetectIsError = false
+                        titleDetectMessage = "Titre introuvable — numéroté automatiquement : $suggestedFallbackTitle"
+                    } else {
+                        titleDetectMessage = "Aucun meilleur titre trouvé par l'IA"
+                    }
                 }
-                titleDetectMessage = "Titre détecté automatiquement"
-            } else {
-                titleDetectMessage = "Titre introuvable automatiquement — saisissez-le"
+                is AiTitleDetectionResult.Error -> {
+                    titleDetectIsError = true
+                    titleDetectIsSuccess = false
+                    if (webTitle.isNotBlank()) {
+                        title = webTitle.take(140)
+                        titleDetectMessage = "Titre web utilisé (IA indisponible : ${aiResult.message})"
+                    } else if (title.isBlank()) {
+                        title = suggestedFallbackTitle
+                        titleEditedByUser = false
+                        validationError = null
+                        titleDetectMessage = "IA indisponible (${aiResult.message}) — titre : $suggestedFallbackTitle"
+                    } else {
+                        titleDetectMessage = "IA indisponible : ${aiResult.message}"
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            titleDetectMessage = "Détection impossible — vérifiez votre connexion"
+            titleDetectIsError = true
+            titleDetectIsSuccess = false
+            if (title.isBlank()) {
+                title = suggestedFallbackTitle
+                titleEditedByUser = false
+                titleDetectMessage = "Détection impossible — titre par défaut : $suggestedFallbackTitle"
+            } else {
+                titleDetectMessage = "Détection impossible — vérifiez votre connexion"
+            }
         } finally {
             isFetchingTitle = false
         }
@@ -232,9 +319,12 @@ fun AddEditVideoSheet(
                     title = it.take(140)
                     titleEditedByUser = it.isNotBlank()
                     titleDetectMessage = null
+                    titleDetectIsError = false
+                    titleDetectIsSuccess = false
                     validationError = null
                 },
-                label = { Text("Titre de la vidéo *") },
+                label = { Text("Titre de la vidéo") },
+                placeholder = { Text("Automatique ($suggestedFallbackTitle)") },
                 leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
                 trailingIcon = {
                     if (isFetchingTitle) {
@@ -248,8 +338,8 @@ fun AddEditVideoSheet(
                             modifier = Modifier.testTag("detect_title_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoFixHigh,
-                                contentDescription = "Détecter le titre automatiquement",
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Détecter et améliorer le titre avec l'IA",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -262,11 +352,11 @@ fun AddEditVideoSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = titleDetectMessage ?: "Détection auto depuis le lien",
-                            color = if (titleDetectMessage == "Titre détecté automatiquement") {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            text = titleDetectMessage ?: "Détection auto + IA (ou $suggestedFallbackTitle)",
+                            color = when {
+                                titleDetectIsError -> MaterialTheme.colorScheme.error
+                                titleDetectIsSuccess -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -483,6 +573,26 @@ fun AddEditVideoSheet(
                 }
             }
 
+            if (isEdit && onDelete != null) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sheet_delete_video_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Supprimer cette vidéo de la liste")
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -498,26 +608,23 @@ fun AddEditVideoSheet(
                         val normalizedUrl = VideoUrlUtils.normalizeUrl(
                             VideoUrlUtils.extractFirstUrl(url) ?: url,
                         )
-                        when {
-                            !VideoUrlUtils.isValidHttpUrl(normalizedUrl) ->
-                                validationError = "Entrez un lien valide (ex: https://youtube.com/...)."
-                            title.trim().isEmpty() ->
-                                validationError = "Ajoutez un titre pour retrouver facilement la vidéo."
-                            else -> {
-                                val updated = (initialVideo ?: SavedVideo()).copy(
-                                    title = title.trim(),
-                                    url = normalizedUrl,
-                                    platform = platform,
-                                    creator = creator.trim(),
-                                    genre = genre,
-                                    durationLabel = durationLabel.trim(),
-                                    notes = notes.trim(),
-                                    tags = tags,
-                                    watchStatus = watchStatus.name,
-                                    favorite = favorite,
-                                )
-                                onSave(updated)
-                            }
+                        if (!VideoUrlUtils.isValidHttpUrl(normalizedUrl)) {
+                            validationError = "Entrez un lien valide (ex: https://youtube.com/...)."
+                        } else {
+                            val resolvedTitle = title.trim().ifBlank { suggestedFallbackTitle }
+                            val updated = (initialVideo ?: SavedVideo()).copy(
+                                title = resolvedTitle,
+                                url = normalizedUrl,
+                                platform = platform,
+                                creator = creator.trim(),
+                                genre = genre,
+                                durationLabel = durationLabel.trim(),
+                                notes = notes.trim(),
+                                tags = tags,
+                                watchStatus = watchStatus.name,
+                                favorite = favorite,
+                            )
+                            onSave(updated)
                         }
                     },
                     enabled = !isBusy,
