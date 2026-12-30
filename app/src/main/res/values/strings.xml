@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Clipothèque</string>
+    <string name="nav_library">Biblio</string>
+    <string name="nav_search">Recherche</string>
+    <string name="nav_lists">Tags</string>
+    <string name="nav_appearance">Thèmes</string>
+    <string name="action_add_video">Ajouter une vidéo</string>
+    <string name="action_sign_in_google">Continuer avec Google</string>
+    <string name="action_sign_out">Se déconnecter</string>
+    <string name="auth_headline">Vos vidéos favorites,\nenfin organisées.</string>
+    <string name="auth_subtitle">Centralisez vos liens YouTube, TikTok, Instagram et plus encore. Classez par tags, genres et retrouvez tout en un éclair.</string>
+    <string name="empty_library_title">Votre vidéothèque est prête</string>
+    <string name="empty_library_subtitle">Collez un lien YouTube, TikTok ou Instagram, ou partagez directement depuis votre app préférée.</string>
+    <string name="error_invalid_url">Entrez un lien valide commençant par http:// ou https://</string>
+    <string name="error_title_required">Le titre est obligatoire (1 à 140 caractères).</string>
+</resources>

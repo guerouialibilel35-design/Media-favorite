@@ -1,0 +1,6 @@
+{
+  "name": "Clipothèque",
+  "description": "Sauvegardez, organisez et retrouvez vos vidéos YouTube, TikTok, Instagram et autres avec tags, filtres avancés, recherche par mots-clés et thèmes clair/sombre.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

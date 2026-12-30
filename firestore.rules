@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTime(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidVideo(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.url is string && data.url.size() >= 8 && data.url.size() <= 1000 &&
+             (data.url.matches('^https://.*') || data.url.matches('^http://.*')) &&
+             data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 40 &&
+             (!('creator' in data) || (data.creator is string && data.creator.size() <= 80)) &&
+             data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 40 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.tags is list && data.tags.size() <= 15 && (data.tags.size() == 0 || data.tags[0] is string) &&
+             (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 20)) &&
+             data.watchStatus in ['TO_WATCH', 'WATCHING', 'WATCHED'] &&
+             data.favorite is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMetaItem(data, userId) {
+      return data.userId == userId &&
+             data.kind in ['TAG', 'GENRE', 'PLATFORM'] &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             isValidHexColor(data.colorHex) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.userId == userId &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.colorPalette in ['CORAIL', 'AMETHYSTE', 'OCEAN', 'EMERAUDE', 'AMBRE', 'MONO'] &&
+             data.viewMode in ['CARDS', 'COMPACT', 'GRID'] &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // 1. Saved Video Links (user-scoped subcollection)
+    match /users/{userId}/videos/{videoId} {
+      allow get: if isOwner(userId) && isValidId(videoId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(videoId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'url', 'platform', 'genre',
+                         'tags', 'watchStatus', 'favorite', 'sortOrder',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'url', 'platform', 'creator',
+                         'genre', 'notes', 'tags', 'durationLabel',
+                         'watchStatus', 'favorite', 'sortOrder',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVideo(incoming(), userId) &&
+                       isValidServerTime(incoming().createdAt) &&
+                       isValidServerTime(incoming().updatedAt);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(videoId) &&
+                       isValidVideo(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidServerTime(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'url', 'platform', 'creator', 'genre',
+                         'notes', 'tags', 'durationLabel', 'watchStatus',
+                         'favorite', 'sortOrder', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(videoId);
+    }
+
+    // 2. Editable Tags, Genres & Custom Platforms (user-scoped subcollection)
+    match /users/{userId}/collections_meta/{metaId} {
+      allow get: if isOwner(userId) && isValidId(metaId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(metaId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'kind', 'name', 'colorHex', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'kind', 'name', 'colorHex', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMetaItem(incoming(), userId) &&
+                       isValidServerTime(incoming().createdAt) &&
+                       isValidServerTime(incoming().updatedAt);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(metaId) &&
+                       isValidMetaItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().kind == existing().kind &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidServerTime(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'colorHex', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(metaId);
+    }
+
+    // 3. Appearance & Layout Preferences (user-scoped subcollection)
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && prefId == 'appearance';
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       prefId == 'appearance' &&
+                       incoming().keys().hasAll([
+                         'userId', 'themeMode', 'colorPalette', 'viewMode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'themeMode', 'colorPalette', 'viewMode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPreferences(incoming(), userId) &&
+                       isValidServerTime(incoming().createdAt) &&
+                       isValidServerTime(incoming().updatedAt);
+
+      allow update: if isOwner(userId) &&
+                       prefId == 'appearance' &&
+                       isValidPreferences(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidServerTime(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'themeMode', 'colorPalette', 'viewMode', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && prefId == 'appearance';
+    }
+  }
+}
