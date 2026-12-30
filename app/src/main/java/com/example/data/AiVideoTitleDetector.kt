@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.util.ensureFirebaseInitialized
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -182,7 +183,11 @@ object AiVideoTitleDetector {
                 raw.contains("AppCheck", ignoreCase = true) ||
                     raw.contains("app check", ignoreCase = true) ||
                     raw.contains("403") ->
-                    "App Check refusé sur cet APK (utilisez l'aperçu/APK AI Studio pour l'IA)."
+                    if (BuildConfig.DEBUG) {
+                        "App Check refusé (ajoutez le jeton de l'onglet Thèmes dans Firebase Console)."
+                    } else {
+                        "App Check (reCAPTCHA) refusé : $raw"
+                    }
                 else -> raw
             }
             AiTitleDetectionResult.Error(friendly)

@@ -40,26 +40,46 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Restore cached debug keystore
+      - name: Restore cached release keystore
         uses: actions/cache@v4
         with:
-          path: debug.keystore
-          key: clipotheque-debug-keystore-v1
+          path: .ci-signing
+          key: clipotheque-release-signing-v1
 
-      - name: Prepare debug keystore
+      - name: Prepare release signing key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64"
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated debug.keystore (saved in cache for future updates)"
+          mkdir -p .ci-signing
+          KS_PATH="$GITHUB_WORKSPACE/.ci-signing/my-upload-key.jks"
+          PASS_FILE=".ci-signing/store-pass.txt"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ]; then
+            tr -d '\r\n ' <<< "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            STORE_PASS="$RELEASE_STORE_PASSWORD"
+            KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
+            echo "Using release keystore from GitHub secrets."
+          elif [ -f "$KS_PATH" ] && [ -f "$PASS_FILE" ]; then
+            STORE_PASS="$(cat "$PASS_FILE")"
+            KEY_PASS="$STORE_PASS"
+            echo "Using cached persistent release keystore."
           else
-            echo "Using cached debug.keystore"
+            STORE_PASS="$(openssl rand -hex 20)"
+            KEY_PASS="$STORE_PASS"
+            printf '%s' "$STORE_PASS" > "$PASS_FILE"
+            chmod 600 "$PASS_FILE"
+            keytool -genkeypair -keystore "$KS_PATH" \
+              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+              -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Clipotheque Release,O=Clipotheque,C=FR"
+            echo "Generated persistent release keystore (cached for future updates)."
           fi
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Restore google-services.json (optional secret)
         env:
@@ -74,7 +94,6 @@ jobs:
               print("::warning::Secret GOOGLE_SERVICES_JSON manquant : la détection IA Firebase ne sera pas active dans cet APK.")
               sys.exit(0)
 
-          # Strip UTF-8 BOM if present
           raw = raw.lstrip("\ufeff").strip()
 
           candidate = raw
@@ -107,7 +126,7 @@ jobs:
           print(f"Restored and validated {target} (project_id={data.get('project_info', {}).get('project_id')}).")
           PY
 
-      - name: Assemble debug APK
+      - name: Assemble release APK
         run: |
           set -o pipefail
           if [ -f gradlew ]; then
@@ -118,7 +137,7 @@ jobs:
             GRADLE_CMD="gradle"
           fi
           $GRADLE_CMD --version
-          $GRADLE_CMD :app:assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
+          $GRADLE_CMD :app:assembleRelease --no-daemon --no-configuration-cache --console=plain --stacktrace 2>&1 | tee build.log
 
       - name: Summarize error on failure
         if: failure()
@@ -137,10 +156,10 @@ jobs:
             echo "::error::$FIRST_ERR"
           fi
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Clipotheque-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Clipotheque-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
