@@ -32,7 +32,7 @@ jobs:
       - name: Show validation error on failure
         if: failure()
         run: |
-          grep -n -E "WorkValidationException|Type 'PackageApplication'|> Task :app:packageDebug|Execution failed|Caused by:" build.log -A 8 | head -n 45
+          grep -n -E "WorkValidationException|Type 'PackageApplication'|Reason:|> Task :app:packageDebug|Execution failed|Caused by:" build.log -A 12 | head -n 60 || true
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
