@@ -57,13 +57,15 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -f app/google-services.json ]; then
-            echo "Using committed app/google-services.json"
-          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GitHub secret"
+            echo "Restored app/google-services.json from GitHub secret GOOGLE_SERVICES_JSON"
+          elif [ -f app/google-services.json ] && ! grep -q "media-favorite-ci" app/google-services.json; then
+            echo "Using real committed app/google-services.json"
           else
-            echo "WARNING: app/google-services.json not found; creating CI placeholder so compilation succeeds."
+            echo "::warning::Secret GOOGLE_SERVICES_JSON manquant — l'APK généré aura une configuration Firebase factice et Google Sign-In ne fonctionnera pas."
+            echo "## Attention : Google Sign-In désactivé" >> "$GITHUB_STEP_SUMMARY"
+            echo "Ajoutez le contenu réel de \`app/google-services.json\` dans **Settings → Secrets and variables → Actions → \`GOOGLE_SERVICES_JSON\`**, puis relancez ce workflow." >> "$GITHUB_STEP_SUMMARY"
             cat << 'EOF' > app/google-services.json
           {
             "project_info": {
