@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -15,6 +14,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Category
@@ -44,8 +45,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -194,7 +197,17 @@ private fun ClipothequeApp(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
-    var currentTab by remember { mutableStateOf(AppTab.LIBRARY) }
+    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = AppTab.LIBRARY.ordinal,
+        pageCount = { AppTab.entries.size },
+    )
+    val currentTab = AppTab.entries[pagerState.currentPage]
+    val navigateToTab: (AppTab) -> Unit = { tab ->
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(tab.ordinal)
+        }
+    }
     var showAddEditSheet by remember { mutableStateOf(false) }
     var editingVideo by remember { mutableStateOf<SavedVideo?>(null) }
     var prefillUrl by remember { mutableStateOf<String?>(null) }
@@ -236,7 +249,7 @@ private fun ClipothequeApp(
     }
 
     BackHandler(enabled = currentTab != AppTab.LIBRARY) {
-        currentTab = AppTab.LIBRARY
+        navigateToTab(AppTab.LIBRARY)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -271,7 +284,7 @@ private fun ClipothequeApp(
                             val selected = currentTab == tab
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = { navigateToTab(tab) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -300,7 +313,7 @@ private fun ClipothequeApp(
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = { navigateToTab(tab) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -314,8 +327,11 @@ private fun ClipothequeApp(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    Crossfade(targetState = currentTab, label = "tab_fade") { tab ->
-                        when (tab) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        when (AppTab.entries[page]) {
                             AppTab.LIBRARY -> LibraryScreen(
                                 videosState = videosState,
                                 filteredVideos = filteredLibraryVideos,
@@ -417,7 +433,7 @@ private fun ClipothequeApp(
                                 },
                                 onFilterInLibrary = { kind, name ->
                                     viewModel.applySingleFilterFromLists(kind, name)
-                                    currentTab = AppTab.LIBRARY
+                                    navigateToTab(AppTab.LIBRARY)
                                 },
                             )
 

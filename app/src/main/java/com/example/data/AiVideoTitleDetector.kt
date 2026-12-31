@@ -40,7 +40,11 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 sealed interface AiTitleDetectionResult {
-    data class Found(val title: String, val creator: String = "") : AiTitleDetectionResult
+    data class Found(
+        val title: String,
+        val creator: String = "",
+        val durationLabel: String = "",
+    ) : AiTitleDetectionResult
     data object NotFound : AiTitleDetectionResult
     data class Error(val message: String) : AiTitleDetectionResult
 }
@@ -56,6 +60,9 @@ object AiVideoTitleDetector {
             ),
             "creator" to Schema.string(
                 description = "Nom ou @pseudo du créateur si identifiable dans les indices, sinon chaîne vide.",
+            ),
+            "duration" to Schema.string(
+                description = "Durée au format MM:SS ou H:MM:SS UNIQUEMENT si elle est explicitement présente dans les indices (ex: '4:30', '1:05:10'), sinon chaîne vide. Ne jamais inventer.",
             ),
         ),
     )
@@ -137,6 +144,7 @@ object AiVideoTitleDetector {
             appendLine("2. Si un titre brut, une description, un texte partagé ou un slug lisible d'URL contient le sujet de la vidéo, produis un titre propre, concis et naturel (max 120 caractères) sans suffixes '- YouTube', '| TikTok', 'sur Instagram', sans bruit promotionnel ni suite de hashtags.")
             appendLine("3. Conserve la langue d'origine du titre (français ou autre).")
             appendLine("4. Renseigne creator uniquement s'il est visible dans les indices.")
+            appendLine("5. Renseigne duration (MM:SS ou H:MM:SS) uniquement si une durée est explicitement indiquée dans les indices ; ne jamais deviner.")
             appendLine()
             appendLine("Plateforme : $platform")
             appendLine("URL : $url")
@@ -161,8 +169,14 @@ object AiVideoTitleDetector {
             val found = json.optBoolean("found", false)
             val aiTitle = json.optString("title", "").trim().take(140)
             val aiCreator = json.optString("creator", "").trim().take(80)
+            val rawAiDuration = json.optString("duration", "").trim()
+            val aiDuration = VideoMetadataFetcher.parseAnyDurationToLabel(rawAiDuration).orEmpty()
             if (found && aiTitle.length >= 2) {
-                AiTitleDetectionResult.Found(title = aiTitle, creator = aiCreator)
+                AiTitleDetectionResult.Found(
+                    title = aiTitle,
+                    creator = aiCreator,
+                    durationLabel = aiDuration,
+                )
             } else {
                 AiTitleDetectionResult.NotFound
             }

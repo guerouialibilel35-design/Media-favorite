@@ -129,6 +129,9 @@ fun AddEditVideoSheet(
     }
     var genreEditedByUser by remember(initialVideo) { mutableStateOf(initialVideo != null) }
     var durationLabel by remember(initialVideo) { mutableStateOf(initialVideo?.durationLabel.orEmpty()) }
+    var durationEditedByUser by remember(initialVideo) {
+        mutableStateOf(initialVideo?.durationLabel?.isNotBlank() == true)
+    }
     var notes by remember(initialVideo) { mutableStateOf(initialVideo?.notes.orEmpty()) }
     var watchStatus by remember(initialVideo) {
         mutableStateOf(initialVideo?.statusEnum ?: WatchStatus.TO_WATCH)
@@ -166,6 +169,7 @@ fun AddEditVideoSheet(
             val webTitle = webContext?.title.orEmpty()
             val webCreator = webContext?.creator.orEmpty()
             val webDescription = webContext?.description.orEmpty()
+            val webDuration = webContext?.durationLabel.orEmpty()
             val sharedHint = prefillTitle.orEmpty()
 
             if (webTitle.isNotBlank() && (force || !titleEditedByUser || title.isBlank())) {
@@ -175,6 +179,10 @@ fun AddEditVideoSheet(
             }
             if (webCreator.isNotBlank() && (creator.isBlank() || force)) {
                 creator = webCreator.take(80)
+            }
+            if (webDuration.isNotBlank() && (force || !durationEditedByUser || durationLabel.isBlank())) {
+                durationLabel = webDuration.take(20)
+                durationEditedByUser = false
             }
 
             val shouldCallAi = force || webContext == null || !webContext.hasCleanTitle
@@ -190,10 +198,11 @@ fun AddEditVideoSheet(
                 if (suggestedCat != null) genre = suggestedCat
                 titleDetectIsSuccess = true
                 titleDetectIsError = false
+                val durationSuffix = if (webDuration.isNotBlank()) " · $webDuration" else ""
                 titleDetectMessage = if (suggestedCat != null) {
-                    "Titre détecté · Classée : $suggestedCat"
+                    "Titre détecté$durationSuffix · Classée : $suggestedCat"
                 } else {
-                    "Titre détecté automatiquement"
+                    "Titre détecté automatiquement$durationSuffix"
                 }
                 return
             }
@@ -215,6 +224,10 @@ fun AddEditVideoSheet(
                     if (aiResult.creator.isNotBlank() && (creator.isBlank() || force)) {
                         creator = aiResult.creator.take(80)
                     }
+                    if (aiResult.durationLabel.isNotBlank() && (force || !durationEditedByUser || durationLabel.isBlank())) {
+                        durationLabel = aiResult.durationLabel.take(20)
+                        durationEditedByUser = false
+                    }
                     val suggestedCat = if (!genreEditedByUser) {
                         SmartCategorySuggester.suggestCategory(
                             title = title,
@@ -228,10 +241,11 @@ fun AddEditVideoSheet(
                     validationError = null
                     titleDetectIsSuccess = true
                     titleDetectIsError = false
+                    val detectedDuration = durationLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     titleDetectMessage = if (suggestedCat != null) {
-                        "Titre affiné par l'IA · Classée : $suggestedCat"
+                        "Titre affiné par l'IA$detectedDuration · Classée : $suggestedCat"
                     } else {
-                        "Titre détecté et affiné par l'IA"
+                        "Titre détecté et affiné par l'IA$detectedDuration"
                     }
                 }
                 AiTitleDetectionResult.NotFound -> {
@@ -609,11 +623,16 @@ fun AddEditVideoSheet(
                 )
                 OutlinedTextField(
                     value = durationLabel,
-                    onValueChange = { durationLabel = it.take(20) },
+                    onValueChange = {
+                        durationLabel = it.take(20)
+                        durationEditedByUser = it.isNotBlank()
+                    },
                     label = { Text("Durée") },
-                    placeholder = { Text("04:30") },
+                    placeholder = { Text("Auto (04:30)") },
                     singleLine = true,
-                    modifier = Modifier.weight(0.9f),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .testTag("video_duration_input"),
                 )
             }
 

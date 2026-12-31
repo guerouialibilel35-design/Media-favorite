@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,12 @@ import com.example.ui.components.MetaEditorDialog
 import com.example.ui.theme.PresetTagHexColors
 import com.example.ui.theme.parseHexColor
 
+private enum class MetaSortMode(val label: String) {
+    COUNT_DESC("Plus de vidéos"),
+    NAME_ASC("A → Z"),
+    COUNT_ASC("Moins de vidéos"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ManageListsScreen(
@@ -74,14 +81,11 @@ fun ManageListsScreen(
     onFilterInLibrary: (MetaKind, String) -> Unit,
 ) {
     var selectedKind by remember { mutableStateOf(MetaKind.GENRE) }
+    var sortMode by remember { mutableStateOf(MetaSortMode.COUNT_DESC) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<MetaItem?>(null) }
     var deletingCategory by remember { mutableStateOf<MetaItem?>(null) }
     var organizingCategory by remember { mutableStateOf<MetaItem?>(null) }
-
-    val itemsForKind = remember(metaItems, selectedKind) {
-        metaItems.filter { it.kindEnum == selectedKind }.sortedBy { it.name.lowercase() }
-    }
 
     val builtInLabels = remember(selectedKind) {
         when (selectedKind) {
@@ -98,6 +102,21 @@ fun ManageListsScreen(
                 MetaKind.GENRE -> allVideos.count { it.genre.equals(name, ignoreCase = true) }
                 MetaKind.PLATFORM -> allVideos.count { it.platform.equals(name, ignoreCase = true) }
             }
+        }
+    }
+
+    val itemsForKind = remember(metaItems, selectedKind, sortMode, usageCount) {
+        val base = metaItems.filter { it.kindEnum == selectedKind }
+        when (sortMode) {
+            MetaSortMode.COUNT_DESC -> base.sortedWith(
+                compareByDescending<MetaItem> { usageCount(it.name) }
+                    .thenBy { it.name.lowercase() },
+            )
+            MetaSortMode.NAME_ASC -> base.sortedBy { it.name.lowercase() }
+            MetaSortMode.COUNT_ASC -> base.sortedWith(
+                compareBy<MetaItem> { usageCount(it.name) }
+                    .thenBy { it.name.lowercase() },
+            )
         }
     }
 
@@ -170,16 +189,32 @@ fun ManageListsScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
-                Text(
-                    text = if (selectedKind == MetaKind.GENRE) {
-                        "Vos catégories (${itemsForKind.size}) · toutes modifiables et supprimables"
-                    } else {
-                        "Vos ${selectedKind.pluralLabel.lowercase()} personnalisés (${itemsForKind.size})"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (selectedKind == MetaKind.GENRE) {
+                            "Vos catégories (${itemsForKind.size}) · toutes modifiables et supprimables"
+                        } else {
+                            "Vos ${selectedKind.pluralLabel.lowercase()} personnalisés (${itemsForKind.size})"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (itemsForKind.size > 1) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            MetaSortMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = sortMode == mode,
+                                    onClick = { sortMode = mode },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("category_sort_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (itemsForKind.isEmpty()) {
