@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,10 +65,12 @@ import androidx.compose.material3.ButtonDefaults
 import com.example.data.AiTitleDetectionResult
 import com.example.data.AiVideoTitleDetector
 import com.example.data.SavedVideo
+import com.example.data.SmartCategorySuggester
 import com.example.data.StarterTagSuggestions
 import com.example.data.VideoMetadataFetcher
 import com.example.data.VideoUrlUtils
 import com.example.data.WatchStatus
+import com.example.ui.theme.parseHexColor
 import com.example.ui.theme.platformBrandColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -80,6 +86,7 @@ fun AddEditVideoSheet(
     availablePlatforms: List<String>,
     availableGenres: List<String>,
     availableTags: List<String>,
+    categoryColors: Map<String, String> = emptyMap(),
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (SavedVideo) -> Unit,
@@ -118,8 +125,9 @@ fun AddEditVideoSheet(
         )
     }
     var genre by remember(initialVideo) {
-        mutableStateOf(initialVideo?.genre ?: availableGenres.firstOrNull() ?: "Divertissement")
+        mutableStateOf(initialVideo?.genre ?: availableGenres.firstOrNull() ?: "Humour")
     }
+    var genreEditedByUser by remember(initialVideo) { mutableStateOf(initialVideo != null) }
     var durationLabel by remember(initialVideo) { mutableStateOf(initialVideo?.durationLabel.orEmpty()) }
     var notes by remember(initialVideo) { mutableStateOf(initialVideo?.notes.orEmpty()) }
     var watchStatus by remember(initialVideo) {
@@ -171,9 +179,22 @@ fun AddEditVideoSheet(
 
             val shouldCallAi = force || webContext == null || !webContext.hasCleanTitle
             if (!shouldCallAi && webTitle.isNotBlank()) {
+                val suggestedCat = if (!genreEditedByUser) {
+                    SmartCategorySuggester.suggestCategory(
+                        title = title,
+                        url = resolvedUrl,
+                        notes = "$webDescription $notes",
+                        availableCategories = availableGenres,
+                    )
+                } else null
+                if (suggestedCat != null) genre = suggestedCat
                 titleDetectIsSuccess = true
                 titleDetectIsError = false
-                titleDetectMessage = "Titre détecté automatiquement"
+                titleDetectMessage = if (suggestedCat != null) {
+                    "Titre détecté · Classée : $suggestedCat"
+                } else {
+                    "Titre détecté automatiquement"
+                }
                 return
             }
 
@@ -194,11 +215,24 @@ fun AddEditVideoSheet(
                     if (aiResult.creator.isNotBlank() && (creator.isBlank() || force)) {
                         creator = aiResult.creator.take(80)
                     }
+                    val suggestedCat = if (!genreEditedByUser) {
+                        SmartCategorySuggester.suggestCategory(
+                            title = title,
+                            url = resolvedUrl,
+                            notes = "$webDescription $notes",
+                            availableCategories = availableGenres,
+                        )
+                    } else null
+                    if (suggestedCat != null) genre = suggestedCat
                     titleEditedByUser = false
                     validationError = null
                     titleDetectIsSuccess = true
                     titleDetectIsError = false
-                    titleDetectMessage = "Titre détecté et affiné par l'IA"
+                    titleDetectMessage = if (suggestedCat != null) {
+                        "Titre affiné par l'IA · Classée : $suggestedCat"
+                    } else {
+                        "Titre détecté et affiné par l'IA"
+                    }
                 }
                 AiTitleDetectionResult.NotFound -> {
                     if (webTitle.isNotBlank()) {
@@ -460,21 +494,78 @@ fun AddEditVideoSheet(
                 }
             }
 
-            // Genre selector
+            // Genre / Category selector with smart auto-classification
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Genre / Catégorie",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Catégorie",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    InputChip(
+                        selected = false,
+                        onClick = {
+                            val suggested = SmartCategorySuggester.suggestCategory(
+                                title = title,
+                                url = url,
+                                notes = "$notes ${tags.joinToString(" ")}",
+                                availableCategories = availableGenres,
+                            )
+                            if (suggested != null) {
+                                genre = suggested
+                                genreEditedByUser = true
+                                Toast.makeText(
+                                    context,
+                                    "Catégorie suggérée : $suggested",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Aucune correspondance automatique trouvée",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        label = { Text("Auto-classer") },
+                        modifier = Modifier.testTag("auto_classify_category_chip"),
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     availableGenres.forEach { g ->
+                        val dot = parseHexColor(
+                            categoryColors[g.lowercase()],
+                            MaterialTheme.colorScheme.primary,
+                        )
                         FilterChip(
                             selected = genre == g,
-                            onClick = { genre = g },
+                            onClick = {
+                                genre = g
+                                genreEditedByUser = true
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dot),
+                                )
+                            },
                             label = { Text(g) },
                         )
                     }

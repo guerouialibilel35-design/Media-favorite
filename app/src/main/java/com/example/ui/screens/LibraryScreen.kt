@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GridView
@@ -68,6 +70,7 @@ import com.example.ui.components.VideoCardRich
 import com.example.ui.components.VideoGridTile
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
+import com.example.ui.theme.parseHexColor
 import com.example.ui.theme.platformBrandColor
 
 @Composable
@@ -80,6 +83,8 @@ fun LibraryScreen(
     viewMode: VideoViewMode,
     themeMode: ThemeMode,
     availablePlatforms: List<String>,
+    availableGenres: List<String>,
+    categoryColors: Map<String, String>,
     tagColors: Map<String, String>,
     isBusy: Boolean,
     onToggleTheme: () -> Unit,
@@ -87,7 +92,11 @@ fun LibraryScreen(
     onSelectSort: (SortOption) -> Unit,
     onOpenFilters: () -> Unit,
     onTogglePlatform: (String) -> Unit,
+    onToggleGenre: (String) -> Unit,
     onToggleTag: (String) -> Unit,
+    onQuickAddCategory: () -> Unit,
+    onSurpriseClick: () -> Unit,
+    onPickVideoCategory: (SavedVideo) -> Unit,
     onUpdateFilter: (FilterState) -> Unit,
     onClearFilters: () -> Unit,
     onAddClick: () -> Unit,
@@ -116,13 +125,29 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                val durationSuffix = if (stats.toWatchDurationLabel.isNotBlank()) {
+                    " · ~${stats.toWatchDurationLabel} à voir"
+                } else ""
                 Text(
-                    text = "${stats.total} vidéo(s) · ${stats.toWatch} à voir · ${stats.favorites} favoris",
+                    text = "${stats.total} vidéo(s) · ${stats.favorites} favoris$durationSuffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (stats.total > 0) {
+                    IconButton(
+                        onClick = onSurpriseClick,
+                        modifier = Modifier.testTag("surprise_video_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Casino,
+                            contentDescription = "Surprends-moi : choisir une vidéo au hasard",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onCycleViewMode,
                     modifier = Modifier.testTag("toggle_view_mode_button"),
@@ -277,6 +302,50 @@ fun LibraryScreen(
             }
         }
 
+        // Horizontal quick category filter pills
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 2.dp),
+        ) {
+            items(availableGenres, key = { "cat_$it" }) { genre ->
+                val selected = genre in filter.genres
+                val dot = parseHexColor(categoryColors[genre.lowercase()], MaterialTheme.colorScheme.primary)
+                val count = stats.categoryCounts[genre] ?: 0
+                FilterChip(
+                    selected = selected,
+                    onClick = { onToggleGenre(genre) },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dot),
+                        )
+                    },
+                    label = {
+                        Text(if (count > 0) "$genre ($count)" else genre)
+                    },
+                    modifier = Modifier.testTag("filter_category_$genre"),
+                )
+            }
+            item {
+                InputChip(
+                    selected = false,
+                    onClick = onQuickAddCategory,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text("Catégorie") },
+                    modifier = Modifier.testTag("library_add_category_chip"),
+                )
+            }
+        }
+
         // Horizontal quick platform filter pills
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -401,6 +470,7 @@ fun LibraryScreen(
                                     VideoCardRich(
                                         video = video,
                                         tagColors = tagColors,
+                                        categoryColorHex = categoryColors[video.genre.lowercase()],
                                         reorderMode = reorderMode,
                                         canMoveUp = idx > 0,
                                         canMoveDown = idx < filteredVideos.lastIndex,
@@ -408,6 +478,7 @@ fun LibraryScreen(
                                         onMoveDown = { onMoveVideo(idx, 1) },
                                         onToggleFavorite = { onToggleFavorite(video) },
                                         onCycleStatus = { onCycleStatus(video) },
+                                        onCategoryClick = { onPickVideoCategory(video) },
                                         onEdit = { onEditVideo(video) },
                                         onDelete = { onDeleteVideo(video) },
                                         onTagClick = onToggleTag,
@@ -432,6 +503,7 @@ fun LibraryScreen(
                                         onMoveDown = { onMoveVideo(idx, 1) },
                                         onToggleFavorite = { onToggleFavorite(video) },
                                         onCycleStatus = { onCycleStatus(video) },
+                                        onCategoryClick = { onPickVideoCategory(video) },
                                         onEdit = { onEditVideo(video) },
                                         onDelete = { onDeleteVideo(video) },
                                     )

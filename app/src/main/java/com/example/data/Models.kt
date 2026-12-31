@@ -28,8 +28,8 @@ enum class WatchStatus(val label: String, val shortLabel: String) {
 }
 
 enum class MetaKind(val label: String, val pluralLabel: String) {
+    GENRE("Catégorie", "Catégories"),
     TAG("Tag", "Tags"),
-    GENRE("Genre", "Genres"),
     PLATFORM("Réseau", "Réseaux");
 
     companion object {
@@ -72,6 +72,9 @@ enum class SortOption(val label: String) {
     NEWEST("Plus récentes"),
     OLDEST("Plus anciennes"),
     MANUAL("Ordre personnalisé"),
+    GENRE("Catégorie (A → Z)"),
+    FAVORITES("Favoris d'abord"),
+    DURATION_SHORT("Plus courtes"),
     TITLE_ASC("Titre (A → Z)"),
     PLATFORM("Réseau social"),
 }
@@ -156,6 +159,8 @@ val DefaultPlatforms = listOf(
 )
 
 val DefaultGenres = listOf(
+    "Humour",
+    "Études",
     "Divertissement",
     "Tutoriel",
     "Tech",
@@ -164,9 +169,36 @@ val DefaultGenres = listOf(
     "Sport",
     "Voyage",
     "Culture",
-    "Humour",
     "Lifestyle",
     "Autre",
+)
+
+val DefaultGenreColors = mapOf(
+    "Humour" to "#F59E0B",
+    "Études" to "#3B82F6",
+    "Divertissement" to "#EC4899",
+    "Tutoriel" to "#10B981",
+    "Tech" to "#8B5CF6",
+    "Cuisine" to "#F97316",
+    "Musique" to "#06B6D4",
+    "Sport" to "#EF4444",
+    "Voyage" to "#0EA5E9",
+    "Culture" to "#A855F7",
+    "Lifestyle" to "#14B8A6",
+    "Autre" to "#64748B",
+)
+
+val QuickCategoryIdeas = listOf(
+    "Humour" to "#F59E0B",
+    "Études" to "#3B82F6",
+    "Gaming" to "#7C3AED",
+    "Podcast" to "#0EA5E9",
+    "Finance" to "#10B981",
+    "DIY" to "#F97316",
+    "Santé" to "#EF4444",
+    "Cinéma" to "#EC4899",
+    "Inspiration" to "#FF4D6D",
+    "Actus" to "#6366F1",
 )
 
 val StarterTagSuggestions = listOf(

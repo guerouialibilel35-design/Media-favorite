@@ -144,10 +144,12 @@ fun VideoCardRich(
     reorderMode: Boolean = false,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
+    categoryColorHex: String? = null,
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onCycleStatus: () -> Unit,
+    onCategoryClick: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTagClick: (String) -> Unit,
@@ -155,6 +157,7 @@ fun VideoCardRich(
 ) {
     val context = LocalContext.current
     val brandColor = remember(video.platform) { platformBrandColor(video.platform) }
+    val categoryColor = parseHexColor(categoryColorHex, MaterialTheme.colorScheme.primary)
     val statusIcon = when (video.statusEnum) {
         WatchStatus.TO_WATCH -> Icons.Rounded.Schedule
         WatchStatus.WATCHING -> Icons.Rounded.PlayCircleOutline
@@ -272,7 +275,7 @@ fun VideoCardRich(
                     }
                 }
 
-                // Bottom row: creator / host + play hint
+                // Bottom row: creator / category quick-pill + play hint
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -280,20 +283,57 @@ fun VideoCardRich(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = buildString {
-                            if (video.creator.isNotBlank()) {
-                                append(video.creator)
-                                append(" · ")
-                            }
-                            append(video.genre)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.95f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f),
-                    )
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .then(
+                                    if (onCategoryClick != null) {
+                                        Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(onClick = onCategoryClick)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("card_category_${video.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(categoryColor),
+                                )
+                                Text(
+                                    text = video.genre,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (video.creator.isNotBlank()) {
+                            Text(
+                                text = video.creator,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.95f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
@@ -462,6 +502,7 @@ fun VideoCardCompact(
     onMoveDown: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onCycleStatus: () -> Unit,
+    onCategoryClick: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -528,6 +569,13 @@ fun VideoCardCompact(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = if (onCategoryClick != null) {
+                                Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(onClick = onCategoryClick)
+                            } else {
+                                Modifier
+                            },
                         )
                         if (video.tags.isNotEmpty()) {
                             Text(

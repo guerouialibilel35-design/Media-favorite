@@ -15,15 +15,16 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import android.content.Intent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -61,15 +62,20 @@ import com.example.data.LocalPreferencesStore
 import com.example.data.SavedVideo
 import com.example.data.SearchScope
 import com.example.data.VideoUrlUtils
+import com.example.data.WatchStatus
 import com.example.ui.ClipothequeViewModel
 import com.example.ui.SnackbarMessage
 import com.example.ui.components.AddEditVideoSheet
 import com.example.ui.components.FilterSheet
+import com.example.ui.components.MetaEditorDialog
+import com.example.ui.components.QuickCategoryPickerDialog
+import com.example.ui.components.SurpriseVideoDialog
 import com.example.ui.screens.AppearanceScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ManageListsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.theme.ClipothequeTheme
+import com.example.ui.theme.PresetTagHexColors
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
 import com.example.util.configureAppCheck
@@ -81,7 +87,7 @@ private enum class AppTab(
 ) {
     LIBRARY("Biblio", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary),
     SEARCH("Recherche", Icons.Rounded.Search, Icons.Outlined.Search),
-    LISTS("Tags", Icons.Rounded.Sell, Icons.Outlined.Sell),
+    LISTS("Catégories", Icons.Rounded.Category, Icons.Outlined.Category),
     THEMES("Thèmes", Icons.Rounded.Palette, Icons.Outlined.Palette),
 }
 
@@ -175,6 +181,7 @@ private fun ClipothequeApp(
     val availableGenres by viewModel.availableGenres.collectAsStateWithLifecycle()
     val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val tagColors by viewModel.tagColors.collectAsStateWithLifecycle()
+    val categoryColors by viewModel.categoryColors.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val libraryFilter by viewModel.libraryFilter.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
@@ -186,6 +193,7 @@ private fun ClipothequeApp(
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     var currentTab by remember { mutableStateOf(AppTab.LIBRARY) }
     var showAddEditSheet by remember { mutableStateOf(false) }
     var editingVideo by remember { mutableStateOf<SavedVideo?>(null) }
@@ -193,6 +201,9 @@ private fun ClipothequeApp(
     var prefillTitle by remember { mutableStateOf<String?>(null) }
     var showLibraryFilterSheet by remember { mutableStateOf(false) }
     var showSearchFilterSheet by remember { mutableStateOf(false) }
+    var showSurpriseDialog by remember { mutableStateOf(false) }
+    var pickingCategoryVideo by remember { mutableStateOf<SavedVideo?>(null) }
+    var showQuickAddCategoryDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -314,6 +325,8 @@ private fun ClipothequeApp(
                                 viewMode = appearance.viewMode,
                                 themeMode = appearance.themeMode,
                                 availablePlatforms = availablePlatforms,
+                                availableGenres = availableGenres,
+                                categoryColors = categoryColors,
                                 tagColors = tagColors,
                                 isBusy = isBusy,
                                 onToggleTheme = {
@@ -331,7 +344,11 @@ private fun ClipothequeApp(
                                 onSelectSort = viewModel::setSortOption,
                                 onOpenFilters = { showLibraryFilterSheet = true },
                                 onTogglePlatform = viewModel::toggleLibraryPlatform,
+                                onToggleGenre = viewModel::toggleLibraryGenre,
                                 onToggleTag = viewModel::toggleLibraryTag,
+                                onQuickAddCategory = { showQuickAddCategoryDialog = true },
+                                onSurpriseClick = { showSurpriseDialog = true },
+                                onPickVideoCategory = { pickingCategoryVideo = it },
                                 onUpdateFilter = viewModel::updateLibraryFilter,
                                 onClearFilters = viewModel::clearLibraryFilters,
                                 onAddClick = {
@@ -381,9 +398,23 @@ private fun ClipothequeApp(
                             AppTab.LISTS -> ManageListsScreen(
                                 allVideos = allVideos,
                                 metaItems = metaItems,
+                                availableGenres = availableGenres,
                                 onAddMeta = viewModel::addMetaItem,
                                 onUpdateMeta = viewModel::updateMetaItem,
                                 onDeleteMeta = viewModel::deleteMetaItem,
+                                onDeleteCategory = viewModel::deleteCategory,
+                                onBulkAssignCategory = viewModel::bulkAssignToCategory,
+                                onShareCategory = { categoryName ->
+                                    val shareText = viewModel.buildCategoryShareText(categoryName)
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Clipothèque — $categoryName")
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(shareIntent, "Partager la catégorie $categoryName"),
+                                    )
+                                },
                                 onFilterInLibrary = { kind, name ->
                                     viewModel.applySingleFilterFromLists(kind, name)
                                     currentTab = AppTab.LIBRARY
@@ -395,6 +426,9 @@ private fun ClipothequeApp(
                                 colorPalette = appearance.colorPalette,
                                 viewMode = appearance.viewMode,
                                 stats = stats,
+                                categoryColors = categoryColors,
+                                onExportBackupJson = viewModel::exportBackupJson,
+                                onImportBackupJson = viewModel::importBackupJson,
                                 onSelectThemeMode = { mode ->
                                     viewModel.updateAppearance(mode, appearance.colorPalette, appearance.viewMode)
                                 },
@@ -424,6 +458,7 @@ private fun ClipothequeApp(
             availablePlatforms = availablePlatforms,
             availableGenres = availableGenres,
             availableTags = availableTags,
+            categoryColors = categoryColors,
             isBusy = isBusy,
             onDismiss = {
                 showAddEditSheet = false
@@ -470,6 +505,39 @@ private fun ClipothequeApp(
             availableTags = availableTags,
             onDismiss = { showSearchFilterSheet = false },
             onApply = viewModel::updateSearchFilter,
+        )
+    }
+
+    if (showSurpriseDialog) {
+        SurpriseVideoDialog(
+            candidates = filteredLibraryVideos.ifEmpty { allVideos },
+            categoryColors = categoryColors,
+            onDismiss = { showSurpriseDialog = false },
+            onMarkWatched = { video -> viewModel.setWatchStatus(video, WatchStatus.WATCHED) },
+        )
+    }
+
+    pickingCategoryVideo?.let { video ->
+        QuickCategoryPickerDialog(
+            video = video,
+            categories = availableGenres,
+            categoryColors = categoryColors,
+            categoryCounts = stats.categoryCounts,
+            onSelectCategory = { cat -> viewModel.moveVideoToCategory(video, cat) },
+            onCreateCategory = { name, hex -> viewModel.addCategory(name, hex) },
+            onDismiss = { pickingCategoryVideo = null },
+        )
+    }
+
+    if (showQuickAddCategoryDialog) {
+        MetaEditorDialog(
+            title = "Nouvelle catégorie",
+            initialName = "",
+            initialHex = PresetTagHexColors.random(),
+            onDismiss = { showQuickAddCategoryDialog = false },
+            onConfirm = { name, hex ->
+                viewModel.addCategory(name, hex) { showQuickAddCategoryDialog = false }
+            },
         )
     }
 }

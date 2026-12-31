@@ -113,11 +113,23 @@ interface ClipothequeDao {
         updateSortOrder(secondId, secondNewOrder, updatedAt)
     }
 
+    @Query("UPDATE videos SET genre = :newGenre, updatedAt = :updatedAt WHERE LOWER(genre) = LOWER(:oldGenre)")
+    suspend fun renameVideoGenre(oldGenre: String, newGenre: String, updatedAt: Long)
+
+    @Query("UPDATE videos SET genre = :genre, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateVideoGenre(id: String, genre: String, updatedAt: Long)
+
+    @Query("UPDATE videos SET genre = :genre, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun updateVideosGenre(ids: List<String>, genre: String, updatedAt: Long)
+
     @Query("DELETE FROM videos WHERE id = :id")
     suspend fun deleteVideoById(id: String)
 
     @Query("SELECT * FROM meta_items ORDER BY createdAt DESC")
     fun observeMetaItems(): Flow<List<MetaEntity>>
+
+    @Query("SELECT COUNT(*) FROM meta_items WHERE kind = :kind")
+    suspend fun countMetaByKind(kind: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMetaItem(item: MetaEntity)

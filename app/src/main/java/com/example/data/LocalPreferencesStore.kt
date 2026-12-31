@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -37,6 +38,16 @@ class LocalPreferencesStore(private val context: Context) {
         val raw = prefs[KEY_RECENT_SEARCHES].orEmpty()
         if (raw.isBlank()) emptyList()
         else raw.split(SEARCH_DELIMITER).filter { it.isNotBlank() }.take(8)
+    }
+
+    val categoriesSeeded: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_CATEGORIES_SEEDED] ?: false
+    }
+
+    suspend fun markCategoriesSeeded() {
+        dataStore.edit { prefs ->
+            prefs[KEY_CATEGORIES_SEEDED] = true
+        }
     }
 
     suspend fun saveAppearance(
@@ -83,6 +94,7 @@ class LocalPreferencesStore(private val context: Context) {
         val KEY_COLOR_PALETTE = stringPreferencesKey("color_palette")
         val KEY_VIEW_MODE = stringPreferencesKey("view_mode")
         val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val KEY_CATEGORIES_SEEDED = booleanPreferencesKey("categories_seeded_v1")
         const val SEARCH_DELIMITER = "\u001F"
     }
 }

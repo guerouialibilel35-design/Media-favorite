@@ -7,12 +7,14 @@ import com.example.data.DateFilter
 import com.example.data.DefaultGenres
 import com.example.data.DefaultPlatforms
 import com.example.data.FilterState
+import com.example.data.LibraryBackupCodec
 import com.example.data.LocalPreferencesStore
 import com.example.data.MetaItem
 import com.example.data.MetaKind
 import com.example.data.SavedVideo
 import com.example.data.SearchMatchMode
 import com.example.data.SearchScope
+import com.example.data.SmartCategorySuggester
 import com.example.data.SortOption
 import com.example.data.UiState
 import com.example.data.WatchStatus
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -108,6 +111,8 @@ data class LibraryStats(
     val topPlatform: String? = null,
     val topGenre: String? = null,
     val platformCounts: Map<String, Int> = emptyMap(),
+    val categoryCounts: Map<String, Int> = emptyMap(),
+    val toWatchDurationLabel: String = "",
 )
 
 class ClipothequeViewModel(
@@ -117,6 +122,16 @@ class ClipothequeViewModel(
 
     private val _events = MutableSharedFlow<SnackbarMessage>(extraBufferCapacity = 8)
     val events: SharedFlow<SnackbarMessage> = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            if (!localPrefs.categoriesSeeded.first()) {
+                val existingGenres = repository.observeVideos().first().map { it.genre }
+                repository.ensureStarterCategories(existingGenres)
+                localPrefs.markCategoriesSeeded()
+            }
+        }
+    }
 
     val videosState: StateFlow<UiState<List<SavedVideo>>> = repository.observeVideos()
         .map<List<SavedVideo>, UiState<List<SavedVideo>>> { UiState.Success(it) }
@@ -184,10 +199,27 @@ class ClipothequeViewModel(
         (DefaultPlatforms + custom + fromVideos).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DefaultPlatforms)
 
-    val availableGenres: StateFlow<List<String>> = combine(allVideos, customMetaItems) { videos, meta ->
-        val custom = meta.filter { it.kindEnum == MetaKind.GENRE }.map { it.name }
+    val categoryMetaItems: StateFlow<List<MetaItem>> = customMetaItems.map { meta ->
+        meta.filter { it.kindEnum == MetaKind.GENRE }.sortedBy { it.name.lowercase() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val availableGenres: StateFlow<List<String>> = combine(
+        allVideos,
+        metaItemsState,
+    ) { videos, metaState ->
+        val storedCategories = if (metaState is UiState.Success) {
+            metaState.data
+                .filter { it.kindEnum == MetaKind.GENRE }
+                .sortedBy { it.name.lowercase() }
+                .map { it.name }
+        } else {
+            DefaultGenres
+        }
         val fromVideos = videos.map { it.genre }
-        (DefaultGenres + custom + fromVideos).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        (storedCategories + fromVideos)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DefaultGenres)
 
     val availableTags: StateFlow<List<String>> = combine(allVideos, customMetaItems) { videos, meta ->
@@ -201,9 +233,17 @@ class ClipothequeViewModel(
             .associate { it.name.lowercase() to it.colorHex }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    val categoryColors: StateFlow<Map<String, String>> = customMetaItems.map { meta ->
+        meta.filter { it.kindEnum == MetaKind.GENRE }
+            .associate { it.name.lowercase() to it.colorHex }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
     val stats: StateFlow<LibraryStats> = allVideos.map { videos ->
         val counts = videos.groupingBy { it.platform }.eachCount()
         val genreCounts = videos.groupingBy { it.genre }.eachCount()
+        val toWatchSeconds = videos
+            .filter { it.statusEnum == WatchStatus.TO_WATCH }
+            .sumOf { SmartCategorySuggester.parseDurationSeconds(it.durationLabel) ?: 0 }
         LibraryStats(
             total = videos.size,
             toWatch = videos.count { it.statusEnum == WatchStatus.TO_WATCH },
@@ -213,6 +253,8 @@ class ClipothequeViewModel(
             topPlatform = counts.maxByOrNull { it.value }?.key,
             topGenre = genreCounts.maxByOrNull { it.value }?.key,
             platformCounts = counts,
+            categoryCounts = genreCounts,
+            toWatchDurationLabel = SmartCategorySuggester.formatTotalDuration(toWatchSeconds),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), LibraryStats())
 
@@ -227,6 +269,16 @@ class ClipothequeViewModel(
             SortOption.OLDEST -> filtered.sortedBy { it.createdAt }
             SortOption.MANUAL -> filtered.sortedWith(
                 compareBy<SavedVideo> { it.sortOrder }.thenByDescending { it.createdAt },
+            )
+            SortOption.GENRE -> filtered.sortedWith(
+                compareBy<SavedVideo> { it.genre.lowercase() }.thenBy { it.title.lowercase() },
+            )
+            SortOption.FAVORITES -> filtered.sortedWith(
+                compareByDescending<SavedVideo> { it.favorite }.thenByDescending { it.createdAt },
+            )
+            SortOption.DURATION_SHORT -> filtered.sortedWith(
+                compareBy<SavedVideo> { SmartCategorySuggester.parseDurationSeconds(it.durationLabel) ?: Int.MAX_VALUE }
+                    .thenByDescending { it.createdAt },
             )
             SortOption.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
             SortOption.PLATFORM -> filtered.sortedWith(
@@ -278,6 +330,13 @@ class ClipothequeViewModel(
         _libraryFilter.update { current ->
             val next = if (tag in current.tags) current.tags - tag else current.tags + tag
             current.copy(tags = next)
+        }
+    }
+
+    fun toggleLibraryGenre(genre: String) {
+        _libraryFilter.update { current ->
+            val next = if (genre in current.genres) current.genres - genre else current.genres + genre
+            current.copy(genres = next)
         }
     }
 
@@ -447,9 +506,17 @@ class ClipothequeViewModel(
     }
 
     fun addMetaItem(kind: MetaKind, name: String, colorHex: String, onDone: () -> Unit = {}) {
+        val clean = name.trim()
+        val duplicate = customMetaItems.value.any {
+            it.kindEnum == kind && it.name.equals(clean, ignoreCase = true)
+        }
+        if (duplicate) {
+            _events.tryEmit(SnackbarMessage.Info("${kind.label} « $clean » existe déjà"))
+            return
+        }
         viewModelScope.launch {
-            repository.addMetaItem(kind, name, colorHex).onSuccess {
-                _events.emit(SnackbarMessage.Info("${kind.label} « ${name.trim()} » ajouté"))
+            repository.addMetaItem(kind, clean, colorHex).onSuccess {
+                _events.emit(SnackbarMessage.Info("${kind.label} « $clean » ajouté(e)"))
                 onDone()
             }.onFailure { error ->
                 _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
@@ -457,9 +524,27 @@ class ClipothequeViewModel(
         }
     }
 
+    fun addCategory(name: String, colorHex: String, onDone: () -> Unit = {}) {
+        addMetaItem(MetaKind.GENRE, name, colorHex, onDone)
+    }
+
     fun updateMetaItem(metaId: String, name: String, colorHex: String, onDone: () -> Unit = {}) {
+        val existing = customMetaItems.value.firstOrNull { it.id == metaId }
         viewModelScope.launch {
-            repository.updateMetaItem(metaId, name, colorHex).onSuccess {
+            val result = if (existing?.kindEnum == MetaKind.GENRE) {
+                repository.updateCategory(metaId, existing.name, name, colorHex)
+            } else {
+                repository.updateMetaItem(metaId, name, colorHex)
+            }
+            result.onSuccess {
+                val clean = name.trim()
+                if (existing?.kindEnum == MetaKind.GENRE && !existing.name.equals(clean, ignoreCase = false)) {
+                    _libraryFilter.update { current ->
+                        if (existing.name in current.genres) {
+                            current.copy(genres = (current.genres - existing.name) + clean)
+                        } else current
+                    }
+                }
                 _events.emit(SnackbarMessage.Info("Modification enregistrée"))
                 onDone()
             }.onFailure { error ->
@@ -468,10 +553,93 @@ class ClipothequeViewModel(
         }
     }
 
+    fun updateCategory(item: MetaItem, newName: String, colorHex: String, onDone: () -> Unit = {}) {
+        updateMetaItem(item.id, newName, colorHex, onDone)
+    }
+
     fun deleteMetaItem(item: MetaItem) {
         viewModelScope.launch {
             repository.deleteMetaItem(item.id).onSuccess {
-                _events.emit(SnackbarMessage.Info("${item.kindEnum.label} « ${item.name} » supprimé"))
+                _events.emit(SnackbarMessage.Info("${item.kindEnum.label} « ${item.name} » supprimé(e)"))
+            }.onFailure { error ->
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
+            }
+        }
+    }
+
+    fun deleteCategory(item: MetaItem, moveVideosTo: String = "Autre") {
+        viewModelScope.launch {
+            repository.deleteCategory(item, moveVideosTo).onSuccess {
+                _libraryFilter.update { current ->
+                    current.copy(genres = current.genres - item.name)
+                }
+                _events.emit(SnackbarMessage.Info("Catégorie « ${item.name} » supprimée"))
+            }.onFailure { error ->
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
+            }
+        }
+    }
+
+    fun moveVideoToCategory(video: SavedVideo, categoryName: String) {
+        if (video.genre.equals(categoryName, ignoreCase = false)) return
+        viewModelScope.launch {
+            repository.assignVideoCategory(video.id, categoryName).onSuccess {
+                _events.emit(SnackbarMessage.Info("Classée dans « $categoryName »"))
+            }.onFailure { error ->
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
+            }
+        }
+    }
+
+    fun bulkAssignToCategory(categoryName: String, videoIds: List<String>) {
+        if (videoIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.assignVideosToCategory(videoIds, categoryName).onSuccess {
+                _events.emit(
+                    SnackbarMessage.Info("${videoIds.size} vidéo(s) déplacée(s) dans « $categoryName »"),
+                )
+            }.onFailure { error ->
+                _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
+            }
+        }
+    }
+
+    fun buildCategoryShareText(categoryName: String): String {
+        val videos = allVideos.value.filter { it.genre.equals(categoryName, ignoreCase = true) }
+        return SmartCategorySuggester.formatCategoryShareText(categoryName, videos)
+    }
+
+    fun exportBackupJson(): String =
+        LibraryBackupCodec.exportJson(allVideos.value, customMetaItems.value)
+
+    fun importBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val parsed = LibraryBackupCodec.parseJson(rawJson)
+            if (parsed.isFailure) {
+                _isBusy.value = false
+                _events.emit(SnackbarMessage.Info("Fichier de sauvegarde invalide."))
+                return@launch
+            }
+            val payload = parsed.getOrThrow()
+            val existingUrls = allVideos.value.map { it.url.trim().lowercase() }.toSet()
+            val existingMetaKeys = customMetaItems.value
+                .map { "${it.kindEnum.name}:${it.name.trim().lowercase()}" }
+                .toSet()
+            val result = repository.importBackupData(
+                videos = payload.videos,
+                metaItems = payload.metaItems,
+                existingUrls = existingUrls,
+                existingMetaKeys = existingMetaKeys,
+            )
+            _isBusy.value = false
+            result.onSuccess { (videoCount, metaCount) ->
+                val message = if (videoCount == 0 && metaCount == 0) {
+                    "Tout est déjà à jour (aucun doublon ajouté)"
+                } else {
+                    "Import réussi : $videoCount vidéo(s) et $metaCount élément(s)"
+                }
+                _events.emit(SnackbarMessage.Info(message))
             }.onFailure { error ->
                 _events.emit(SnackbarMessage.Info(localErrorMessage(error)))
             }

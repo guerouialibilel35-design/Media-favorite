@@ -120,6 +120,112 @@ class ClipothequeRepository(
         dao.updateMetaItem(metaId, cleanName, safeHex, System.currentTimeMillis())
     }
 
+    suspend fun ensureStarterCategories(existingVideoGenres: List<String>): Result<Unit> = runCatchingLocal {
+        if (dao.countMetaByKind(MetaKind.GENRE.name) == 0) {
+            val now = System.currentTimeMillis()
+            val names = (DefaultGenres + existingVideoGenres.map { it.trim() })
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+            val items = names.mapIndexed { idx, name ->
+                MetaEntity(
+                    id = UUID.randomUUID().toString(),
+                    kind = MetaKind.GENRE.name,
+                    name = name.take(40),
+                    colorHex = DefaultGenreColors[name] ?: "#8B5CF6",
+                    createdAt = now - idx,
+                    updatedAt = now,
+                )
+            }
+            dao.upsertMetaItems(items)
+        }
+    }
+
+    suspend fun updateCategory(
+        metaId: String,
+        oldName: String,
+        newName: String,
+        colorHex: String,
+    ): Result<Unit> = runCatchingLocal {
+        val cleanName = newName.trim().take(40)
+        require(cleanName.isNotEmpty()) { "Le nom est obligatoire." }
+        val safeHex = if (Regex("^#[0-9A-Fa-f]{6}$").matches(colorHex)) colorHex else "#8B5CF6"
+        val now = System.currentTimeMillis()
+        dao.updateMetaItem(metaId, cleanName, safeHex, now)
+        if (!oldName.equals(cleanName, ignoreCase = false) && oldName.isNotBlank()) {
+            dao.renameVideoGenre(oldName, cleanName, now)
+        }
+    }
+
+    suspend fun deleteCategory(item: MetaItem, moveVideosTo: String = "Autre"): Result<Unit> = runCatchingLocal {
+        val now = System.currentTimeMillis()
+        dao.deleteMetaItemById(item.id)
+        if (!item.name.equals(moveVideosTo, ignoreCase = true)) {
+            dao.renameVideoGenre(item.name, moveVideosTo, now)
+        }
+    }
+
+    suspend fun assignVideoCategory(videoId: String, categoryName: String): Result<Unit> = runCatchingLocal {
+        val clean = categoryName.trim().ifEmpty { "Autre" }.take(40)
+        dao.updateVideoGenre(videoId, clean, System.currentTimeMillis())
+    }
+
+    suspend fun assignVideosToCategory(videoIds: List<String>, categoryName: String): Result<Unit> = runCatchingLocal {
+        if (videoIds.isEmpty()) return@runCatchingLocal
+        val clean = categoryName.trim().ifEmpty { "Autre" }.take(40)
+        dao.updateVideosGenre(videoIds, clean, System.currentTimeMillis())
+    }
+
+    suspend fun importBackupData(
+        videos: List<SavedVideo>,
+        metaItems: List<MetaItem>,
+        existingUrls: Set<String>,
+        existingMetaKeys: Set<String>,
+    ): Result<Pair<Int, Int>> = try {
+        val now = System.currentTimeMillis()
+        val newMeta = metaItems.filter { item ->
+            item.name.isNotBlank() &&
+                "${item.kindEnum.name}:${item.name.trim().lowercase()}" !in existingMetaKeys
+        }.map { item ->
+            MetaEntity(
+                id = UUID.randomUUID().toString(),
+                kind = item.kindEnum.name,
+                name = item.name.trim().take(40),
+                colorHex = if (Regex("^#[0-9A-Fa-f]{6}$").matches(item.colorHex)) item.colorHex else "#8B5CF6",
+                createdAt = if (item.createdAt > 0L) item.createdAt else now,
+                updatedAt = now,
+            )
+        }
+        val newVideos = videos.filter { video ->
+            val normalized = VideoUrlUtils.normalizeUrl(video.url)
+            VideoUrlUtils.isValidHttpUrl(normalized) &&
+                normalized.lowercase() !in existingUrls
+        }.mapIndexed { idx, video ->
+            VideoEntity(
+                id = UUID.randomUUID().toString(),
+                title = video.title.trim().ifBlank { "Vidéo importée ${idx + 1}" }.take(140),
+                url = VideoUrlUtils.normalizeUrl(video.url).take(1000),
+                platform = video.platform.trim().ifEmpty { "Autre" }.take(40),
+                creator = video.creator.trim().take(80),
+                genre = video.genre.trim().ifEmpty { "Autre" }.take(40),
+                notes = video.notes.trim().take(1000),
+                tags = video.tags.map { it.trim().take(32) }.filter { it.isNotEmpty() }.distinct().take(15),
+                durationLabel = video.durationLabel.trim().take(20),
+                watchStatus = WatchStatus.fromRaw(video.watchStatus).name,
+                favorite = video.favorite,
+                sortOrder = video.sortOrder.coerceIn(0L, 100_000_000L),
+                createdAt = if (video.createdAt > 0L) video.createdAt else now - idx,
+                updatedAt = now,
+            )
+        }
+        if (newMeta.isNotEmpty()) dao.upsertMetaItems(newMeta)
+        if (newVideos.isNotEmpty()) dao.upsertVideos(newVideos)
+        Result.success(newVideos.size to newMeta.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun deleteMetaItem(metaId: String): Result<Unit> = runCatchingLocal {
         dao.deleteMetaItemById(metaId)
     }

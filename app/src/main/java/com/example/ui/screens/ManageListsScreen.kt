@@ -23,22 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Sell
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,14 +46,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.data.DefaultGenres
 import com.example.data.DefaultPlatforms
 import com.example.data.MetaItem
 import com.example.data.MetaKind
+import com.example.data.QuickCategoryIdeas
 import com.example.data.SavedVideo
+import com.example.ui.components.BulkAssignCategoryDialog
+import com.example.ui.components.DeleteCategoryConfirmDialog
+import com.example.ui.components.MetaEditorDialog
 import com.example.ui.theme.PresetTagHexColors
 import com.example.ui.theme.parseHexColor
 
@@ -64,23 +64,29 @@ import com.example.ui.theme.parseHexColor
 fun ManageListsScreen(
     allVideos: List<SavedVideo>,
     metaItems: List<MetaItem>,
+    availableGenres: List<String>,
     onAddMeta: (MetaKind, String, String, () -> Unit) -> Unit,
     onUpdateMeta: (String, String, String, () -> Unit) -> Unit,
     onDeleteMeta: (MetaItem) -> Unit,
+    onDeleteCategory: (MetaItem, String) -> Unit,
+    onBulkAssignCategory: (String, List<String>) -> Unit,
+    onShareCategory: (String) -> Unit,
     onFilterInLibrary: (MetaKind, String) -> Unit,
 ) {
-    var selectedKind by remember { mutableStateOf(MetaKind.TAG) }
+    var selectedKind by remember { mutableStateOf(MetaKind.GENRE) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<MetaItem?>(null) }
+    var deletingCategory by remember { mutableStateOf<MetaItem?>(null) }
+    var organizingCategory by remember { mutableStateOf<MetaItem?>(null) }
 
-    val customForKind = remember(metaItems, selectedKind) {
+    val itemsForKind = remember(metaItems, selectedKind) {
         metaItems.filter { it.kindEnum == selectedKind }.sortedBy { it.name.lowercase() }
     }
 
     val builtInLabels = remember(selectedKind) {
         when (selectedKind) {
+            MetaKind.GENRE -> emptyList()
             MetaKind.TAG -> emptyList()
-            MetaKind.GENRE -> DefaultGenres
             MetaKind.PLATFORM -> DefaultPlatforms
         }
     }
@@ -95,6 +101,15 @@ fun ManageListsScreen(
         }
     }
 
+    val missingCategoryIdeas = remember(itemsForKind, selectedKind) {
+        if (selectedKind != MetaKind.GENRE) {
+            emptyList()
+        } else {
+            val existing = itemsForKind.map { it.name.lowercase() }.toSet()
+            QuickCategoryIdeas.filter { (name, _) -> name.lowercase() !in existing }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -105,12 +120,12 @@ fun ManageListsScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Tags & Listes",
+                    text = "Catégories & Listes",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Personnalisez vos tags, genres et réseaux sociaux",
+                    text = "Créez, modifiez, supprimez et triez vos vidéos",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -121,7 +136,7 @@ fun ManageListsScreen(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Ajouter")
+                Text("Créer")
             }
         }
 
@@ -137,8 +152,8 @@ fun ManageListsScreen(
                     icon = {
                         Icon(
                             imageVector = when (kind) {
-                                MetaKind.TAG -> Icons.Rounded.Sell
                                 MetaKind.GENRE -> Icons.Rounded.Category
+                                MetaKind.TAG -> Icons.Rounded.Sell
                                 MetaKind.PLATFORM -> Icons.Rounded.Public
                             },
                             contentDescription = null,
@@ -156,14 +171,18 @@ fun ManageListsScreen(
         ) {
             item {
                 Text(
-                    text = "Vos ${selectedKind.pluralLabel.lowercase()} personnalisés (${customForKind.size})",
+                    text = if (selectedKind == MetaKind.GENRE) {
+                        "Vos catégories (${itemsForKind.size}) · toutes modifiables et supprimables"
+                    } else {
+                        "Vos ${selectedKind.pluralLabel.lowercase()} personnalisés (${itemsForKind.size})"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
 
-            if (customForKind.isEmpty()) {
+            if (itemsForKind.isEmpty()) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -172,9 +191,9 @@ fun ManageListsScreen(
                     ) {
                         Text(
                             text = when (selectedKind) {
-                                MetaKind.TAG -> "Créez vos propres tags colorés (ex: #design, #recettes, #inspiration) pour classer vos vidéos."
-                                MetaKind.GENRE -> "Ajoutez des genres sur mesure (ex: Podcast, DIY, Documentaire) en plus des genres intégrés."
-                                MetaKind.PLATFORM -> "Ajoutez vos réseaux favoris (ex: Kick, Mastodon, PeerTube, Threads...)."
+                                MetaKind.GENRE -> "Créez vos propres catégories (ex : Humour, Études, Gaming, Recettes...) pour classer et retrouver vos vidéos en 1 geste."
+                                MetaKind.TAG -> "Créez vos propres tags colorés (ex : #design, #recettes, #inspiration) pour affiner vos recherches."
+                                MetaKind.PLATFORM -> "Ajoutez vos réseaux favoris (ex : Kick, Mastodon, PeerTube, Threads...)."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -183,7 +202,7 @@ fun ManageListsScreen(
                     }
                 }
             } else {
-                items(customForKind, key = { it.id }) { item ->
+                items(itemsForKind, key = { it.id }) { item ->
                     val dotColor = parseHexColor(item.colorHex, MaterialTheme.colorScheme.primary)
                     val count = usageCount(item.name)
                     Surface(
@@ -196,43 +215,165 @@ fun ManageListsScreen(
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 MaterialTheme.shapes.medium,
                             )
-                            .clickable { onFilterInLibrary(selectedKind, item.name) },
+                            .clickable { onFilterInLibrary(selectedKind, item.name) }
+                            .testTag("meta_item_${item.name}"),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
                         ) {
-                            Box(
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (selectedKind == MetaKind.TAG) "#${item.name}" else item.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "$count vidéo(s) · toucher pour voir dans la Biblio",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (selectedKind != MetaKind.GENRE) {
+                                    IconButton(onClick = { editingItem = item }) {
+                                        Icon(
+                                            Icons.Rounded.Edit,
+                                            contentDescription = "Modifier",
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteMeta(item) }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Supprimer",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (selectedKind == MetaKind.GENRE) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(
+                                        onClick = { organizingCategory = item },
+                                        modifier = Modifier.testTag("organize_category_${item.name}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Checklist,
+                                            contentDescription = "Trier des vidéos dans ${item.name}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareCategory(item.name) },
+                                        enabled = count > 0,
+                                        modifier = Modifier.testTag("share_category_${item.name}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Share,
+                                            contentDescription = "Partager la liste ${item.name}",
+                                            tint = if (count > 0) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                            },
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { editingItem = item },
+                                        modifier = Modifier.testTag("edit_category_${item.name}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Edit,
+                                            contentDescription = "Renommer ou changer la couleur",
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { deletingCategory = item },
+                                        modifier = Modifier.testTag("delete_category_${item.name}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Supprimer la catégorie",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (missingCategoryIdeas.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Idées rapides (1 geste pour ajouter)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                item {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        missingCategoryIdeas.forEach { (ideaName, ideaHex) ->
+                            val dot = parseHexColor(ideaHex, MaterialTheme.colorScheme.primary)
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = CircleShape,
                                 modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (selectedKind == MetaKind.TAG) "#${item.name}" else item.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "$count vidéo(s) · toucher pour filtrer",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { editingItem = item }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Modifier", modifier = Modifier.size(19.dp))
-                            }
-                            IconButton(onClick = { onDeleteMeta(item) }) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Supprimer",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                                    .minimumInteractiveComponentSize()
+                                    .border(
+                                        0.6.dp,
+                                        dot.copy(alpha = 0.5f),
+                                        CircleShape,
+                                    )
+                                    .clickable {
+                                        onAddMeta(MetaKind.GENRE, ideaName, ideaHex) {}
+                                    }
+                                    .testTag("quick_idea_$ideaName"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dot),
+                                    )
+                                    Text(
+                                        text = "+ $ideaName",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                     }
@@ -284,7 +425,11 @@ fun ManageListsScreen(
 
     if (showAddDialog) {
         MetaEditorDialog(
-            title = "Nouveau ${selectedKind.label.lowercase()}",
+            title = if (selectedKind == MetaKind.GENRE) {
+                "Nouvelle catégorie"
+            } else {
+                "Nouveau ${selectedKind.label.lowercase()}"
+            },
             initialName = "",
             initialHex = PresetTagHexColors.random(),
             onDismiss = { showAddDialog = false },
@@ -296,7 +441,11 @@ fun ManageListsScreen(
 
     editingItem?.let { item ->
         MetaEditorDialog(
-            title = "Modifier ${item.kindEnum.label.lowercase()}",
+            title = if (item.kindEnum == MetaKind.GENRE) {
+                "Modifier la catégorie"
+            } else {
+                "Modifier ${item.kindEnum.label.lowercase()}"
+            },
             initialName = item.name,
             initialHex = item.colorHex,
             onDismiss = { editingItem = null },
@@ -305,81 +454,23 @@ fun ManageListsScreen(
             },
         )
     }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MetaEditorDialog(
-    title: String,
-    initialName: String,
-    initialHex: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit,
-) {
-    var name by remember { mutableStateOf(initialName) }
-    var selectedHex by remember { mutableStateOf(initialHex) }
+    deletingCategory?.let { cat ->
+        DeleteCategoryConfirmDialog(
+            category = cat,
+            videoCount = usageCount(cat.name),
+            fallbackOptions = availableGenres,
+            onConfirm = { moveTo -> onDeleteCategory(cat, moveTo) },
+            onDismiss = { deletingCategory = null },
+        )
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = { Text("Nom") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Couleur d'accent", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PresetTagHexColors.forEach { hex ->
-                            val color = parseHexColor(hex)
-                            val isSelected = selectedHex.equals(hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                                    .border(
-                                        width = if (isSelected) 3.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { selectedHex = hex },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = "Sélectionnée",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name.trim(), selectedHex) },
-                enabled = name.trim().isNotEmpty(),
-            ) {
-                Text("Valider")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Annuler")
-            }
-        },
-    )
+    organizingCategory?.let { cat ->
+        BulkAssignCategoryDialog(
+            categoryName = cat.name,
+            allVideos = allVideos,
+            onConfirm = { ids -> onBulkAssignCategory(cat.name, ids) },
+            onDismiss = { organizingCategory = null },
+        )
+    }
 }

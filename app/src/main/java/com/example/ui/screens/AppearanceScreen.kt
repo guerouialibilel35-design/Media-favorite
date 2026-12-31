@@ -46,9 +46,15 @@ import androidx.compose.ui.unit.dp
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.getValue
@@ -62,6 +68,7 @@ import com.example.ui.LibraryStats
 import com.example.ui.theme.ColorPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
+import com.example.ui.theme.parseHexColor
 import com.example.util.readLocalAppCheckDebugToken
 
 @Composable
@@ -70,6 +77,9 @@ fun AppearanceScreen(
     colorPalette: ColorPalette,
     viewMode: VideoViewMode,
     stats: LibraryStats,
+    categoryColors: Map<String, String> = emptyMap(),
+    onExportBackupJson: () -> String = { "{}" },
+    onImportBackupJson: (String) -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectColorPalette: (ColorPalette) -> Unit,
     onSelectViewMode: (VideoViewMode) -> Unit,
@@ -78,6 +88,41 @@ fun AppearanceScreen(
     val context = LocalContext.current
     var debugToken by remember {
         mutableStateOf(if (BuildConfig.DEBUG) readLocalAppCheckDebugToken(context) else null)
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = onExportBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, "Sauvegarde exportée !", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Impossible d'enregistrer le fichier", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val content = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                }
+                if (!content.isNullOrBlank()) {
+                    onImportBackupJson(content)
+                } else {
+                    Toast.makeText(context, "Fichier vide", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                Toast.makeText(context, "Impossible de lire ce fichier", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     LazyColumn(
@@ -370,7 +415,139 @@ fun AppearanceScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         MiniStatBox("Top réseau", stats.topPlatform ?: "—", Modifier.weight(1f))
-                        MiniStatBox("Top genre", stats.topGenre ?: "—", Modifier.weight(1f))
+                        MiniStatBox("Top catégorie", stats.topGenre ?: "—", Modifier.weight(1f))
+                    }
+                    if (stats.toWatchDurationLabel.isNotBlank()) {
+                        MiniStatBox(
+                            label = "Temps estimé restant (« À voir »)",
+                            value = stats.toWatchDurationLabel,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (stats.categoryCounts.isNotEmpty() && stats.total > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Répartition par catégorie",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val topCategories = stats.categoryCounts.entries
+                            .sortedByDescending { it.value }
+                            .take(6)
+                        topCategories.forEach { (catName, count) ->
+                            val fraction = count.toFloat() / stats.total.coerceAtLeast(1)
+                            val dotColor = parseHexColor(
+                                categoryColors[catName.lowercase()],
+                                MaterialTheme.colorScheme.primary,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor),
+                                        )
+                                        Text(
+                                            text = catName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Text(
+                                        text = "$count (${(fraction * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { fraction },
+                                    color = dotColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Backup & Export / Import JSON
+        item {
+            SectionCard("Sauvegarde & Export") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Exportez toutes vos vidéos, catégories et tags dans un fichier JSON pour les sauvegarder ou les transférer facilement vers un autre téléphone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { exportLauncher.launch("clipotheque_sauvegarde.json") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_backup_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Upload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Exporter")
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_backup_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Importer")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val json = onExportBackupJson()
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Sauvegarde Clipothèque")
+                                putExtra(Intent.EXTRA_TEXT, json)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Partager la sauvegarde JSON"))
+                        },
+                        enabled = stats.total > 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("share_backup_button"),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Partager la sauvegarde")
                     }
                 }
             }
