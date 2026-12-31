@@ -253,54 +253,57 @@ fun AddEditVideoSheet(
                 }
                 AiTitleDetectionResult.Disabled -> {
                     titleDetectNeedsAiSetup = false
+                    val durSuffix = durationLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     if (webTitle.isNotBlank()) {
                         title = webTitle.take(140)
                         titleDetectIsSuccess = true
                         titleDetectIsError = false
-                        titleDetectMessage = "Titre web utilisé (IA désactivée)"
+                        titleDetectMessage = "Titre web utilisé$durSuffix (IA désactivée)"
                     } else if (title.isBlank()) {
                         title = suggestedFallbackTitle
                         titleEditedByUser = false
                         validationError = null
                         titleDetectIsSuccess = false
                         titleDetectIsError = false
-                        titleDetectMessage = "IA désactivée — numéroté : $suggestedFallbackTitle"
+                        titleDetectMessage = "IA désactivée$durSuffix — numéroté : $suggestedFallbackTitle"
                     } else {
-                        titleDetectMessage = "IA désactivée dans Thèmes (0 token)"
+                        titleDetectMessage = "IA désactivée dans Thèmes$durSuffix (0 token)"
                     }
                 }
                 is AiTitleDetectionResult.NeedsSetup -> {
                     titleDetectNeedsAiSetup = true
                     titleDetectIsError = false
                     titleDetectIsSuccess = false
+                    val durSuffix = durationLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     if (webTitle.isNotBlank()) {
                         title = webTitle.take(140)
-                        titleDetectMessage = "Titre web utilisé · ${aiResult.message}"
+                        titleDetectMessage = "Titre web utilisé$durSuffix · ${aiResult.message}"
                     } else if (title.isBlank()) {
                         title = suggestedFallbackTitle
                         titleEditedByUser = false
                         validationError = null
-                        titleDetectMessage = aiResult.message
+                        titleDetectMessage = "${aiResult.message}$durSuffix"
                     } else {
-                        titleDetectMessage = aiResult.message
+                        titleDetectMessage = "${aiResult.message}$durSuffix"
                     }
                 }
                 AiTitleDetectionResult.NotFound -> {
                     titleDetectNeedsAiSetup = false
+                    val durSuffix = durationLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                     if (webTitle.isNotBlank()) {
                         title = webTitle.take(140)
                         titleDetectIsSuccess = true
                         titleDetectIsError = false
-                        titleDetectMessage = "Titre détecté automatiquement"
+                        titleDetectMessage = "Titre détecté automatiquement$durSuffix"
                     } else if (title.isBlank()) {
                         title = suggestedFallbackTitle
                         titleEditedByUser = false
                         validationError = null
                         titleDetectIsSuccess = false
                         titleDetectIsError = false
-                        titleDetectMessage = "Titre introuvable — numéroté automatiquement : $suggestedFallbackTitle"
+                        titleDetectMessage = "Titre introuvable$durSuffix — numéroté : $suggestedFallbackTitle"
                     } else {
-                        titleDetectMessage = "Aucun meilleur titre trouvé par l'IA"
+                        titleDetectMessage = "Aucun meilleur titre trouvé par l'IA$durSuffix"
                     }
                 }
                 is AiTitleDetectionResult.Error -> {
@@ -434,6 +437,8 @@ fun AddEditVideoSheet(
                                     if (suggested.isNotBlank() && creator.isBlank()) creator = suggested
                                     if (!isEdit) {
                                         titleEditedByUser = false
+                                        durationEditedByUser = false
+                                        durationLabel = ""
                                         lastFetchedUrl = ""
                                     }
                                 }

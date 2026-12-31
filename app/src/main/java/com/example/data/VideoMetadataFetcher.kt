@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.text.Html
@@ -35,14 +36,19 @@ data class VideoMetadataContext(
 }
 
 object VideoMetadataFetcher {
-    private const val CONNECT_TIMEOUT_MS = 6_000
-    private const val READ_TIMEOUT_MS = 6_000
-    private const val MAX_HTML_BYTES = 524_288 // 512 KB covers <head>, JSON-LD, and YouTube/TikTok duration payloads
+    private const val CONNECT_TIMEOUT_MS = 7_000
+    private const val READ_TIMEOUT_MS = 8_000
+    // YouTube / TikTok watch pages frequently exceed 512 KB before ytInitialPlayerResponse or hydration JSON
+    private const val MAX_HTML_BYTES = 2_097_152 // 2 MB
     private const val MAX_REDIRECTS = 6
+
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     private const val MOBILE_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
     private const val SOCIAL_PREVIEW_USER_AGENT =
         "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+    private const val YOUTUBE_CONSENT_COOKIE = "SOCS=CAI; CONSENT=YES+cb.20240101-17-p0.fr+FX+999"
 
     private val OG_TITLE_REGEX_1 = Regex(
         """<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']""",
@@ -108,6 +114,16 @@ object VideoMetadataFetcher {
         """<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
+    private val TIKTOK_UNIVERSAL_DATA_REGEX = Regex(
+        """<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val TIKTOK_SIGI_STATE_REGEX = Regex(
+        """<script[^>]+id=["']SIGI_STATE["'][^>]*>(.*?)</script>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+
+    // Meta / HTML attribute duration patterns
     private val META_DURATION_REGEX_1 = Regex(
         """<meta[^>]+(?:property|name|itemprop)=["'](?:video:duration|og:video:duration|duration)["'][^>]+content=["']([^"']+)["']""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
@@ -116,26 +132,54 @@ object VideoMetadataFetcher {
         """<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["'](?:video:duration|og:video:duration|duration)["']""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
+    private val DATA_DURATION_ATTR_REGEX = Regex(
+        """data-(?:video-)?duration=["'](\d{1,6}(?:\.\d+)?|P[^"']+)["']""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Platform JSON duration patterns (seconds)
     private val YT_LENGTH_SECONDS_REGEX = Regex(
-        """"lengthSeconds"\s*:\s*"?(\d{1,7})"?""",
+        """\\?"lengthSeconds\\?"\s*:\s*\\?"?(\d{1,7})\\?"?""",
         RegexOption.IGNORE_CASE,
     )
-    private val YT_APPROX_DURATION_MS_REGEX = Regex(
-        """"approxDurationMs"\s*:\s*"?(\d{3,10})"?""",
+    private val DURATION_SECONDS_FIELD_REGEX = Regex(
+        """\\?"(?:video_duration|length_in_second|duration_s|durationSeconds|durationInSeconds|videoDuration)\\?"\s*:\s*\\?"?(\d{1,6}(?:\.\d+)?)\\?"?""",
         RegexOption.IGNORE_CASE,
     )
-    private val JSON_DURATION_SECONDS_REGEX = Regex(
-        """"video"\s*:\s*\{[^{}]{0,400}"duration"\s*:\s*(\d{1,6})\b""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+
+    // Platform JSON duration patterns (milliseconds)
+    private val DURATION_MS_FIELD_REGEX = Regex(
+        """\\?"(?:approxDurationMs|playable_duration_in_ms|total_duration_ms|duration_ms|durationMs)\\?"\s*:\s*\\?"?(\d{3,10}(?:\.\d+)?)\\?"?""",
+        RegexOption.IGNORE_CASE,
     )
+
+    // ISO-8601 duration inside JSON
     private val GENERIC_DURATION_ISO_REGEX = Regex(
-        """"duration"\s*:\s*"(P(?:\d+D)?T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)" """,
-        setOf(RegexOption.IGNORE_CASE, RegexOption.COMMENTS),
+        """\\?"duration\\?"\s*:\s*\\?"(P(?:\d+D)?T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)\\?"""",
+        RegexOption.IGNORE_CASE,
     )
     private val ISO_8601_DURATION_REGEX = Regex(
         """^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$""",
         RegexOption.IGNORE_CASE,
     )
+    // Allows nested braces between "video": { and "duration": N (used by TikTok & modern players)
+    private val TIKTOK_VIDEO_DURATION_REGEX = Regex(
+        """"video"\s*:\s*\{[\s\S]{0,4000}?"duration"\s*:\s*(\d{1,6})\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val YOUTUBE_ID_REGEX = Regex(
+        """(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([a-zA-Z0-9_-]{11})""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DAILYMOTION_ID_REGEX = Regex(
+        """(?:dailymotion\.com/(?:video|embed/video)/|dai\.ly/)([a-zA-Z0-9]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DIRECT_VIDEO_EXT_REGEX = Regex(
+        """\.(?:mp4|mov|webm|mkv|m4v|3gp)(?:\?.*)?$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val IG_CAPTION_REGEX = Regex(
         """(?:on Instagram|sur Instagram)\s*:\s*["«“](.+?)["»”]\s*$""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
@@ -193,108 +237,256 @@ object VideoMetadataFetcher {
         val normalized = VideoUrlUtils.normalizeUrl(VideoUrlUtils.extractFirstUrl(rawUrl) ?: rawUrl)
         if (!VideoUrlUtils.isValidHttpUrl(normalized)) return@withContext null
 
+        // 0. Direct video file (.mp4, .mov, .webm, etc.): read duration directly via MediaMetadataRetriever
+        if (DIRECT_VIDEO_EXT_REGEX.containsMatchIn(normalized)) {
+            val directDuration = fetchDirectVideoDuration(normalized)
+            return@withContext VideoMetadataContext(
+                resolvedUrl = normalized,
+                durationLabel = directDuration,
+                source = "media",
+            )
+        }
+
         val host = runCatching { Uri.parse(normalized).host.orEmpty().lowercase(Locale.ROOT) }
             .getOrDefault("")
+        val isYouTube = host.contains("youtube.com") || host.contains("youtu.be")
+        val isTikTok = host.contains("tiktok.com")
+        val isDailymotion = host.contains("dailymotion.com") || host.contains("dai.ly")
         val preferSocialUa = host.contains("instagram.com") ||
             host.contains("facebook.com") ||
             host.contains("fb.watch") ||
             host.contains("threads.net") ||
-            host.contains("tiktok.com")
+            isTikTok
 
-        // 1. Try fast official oEmbed endpoints for supported platforms
+        // 1a. Dailymotion official public API returns title, author, and duration in one fast call
+        if (isDailymotion) {
+            fetchDailymotionMetadata(normalized)?.let { return@withContext it }
+        }
+
+        // 1b. Try official oEmbed endpoints (Vimeo includes duration; YouTube/TikTok do not)
         val oEmbedUrl = buildOEmbedUrl(host, normalized)
-        if (oEmbedUrl != null) {
-            fetchOEmbed(oEmbedUrl, sourceLabel = "oEmbed")?.let { oembed ->
-                var resolved = normalized
-                var duration = oembed.durationLabel
-                // YouTube / TikTok oEmbed omit video duration — peek HTML quickly to grab it
-                if (duration.isBlank()) {
-                    val htmlUa = if (host.contains("tiktok.com")) SOCIAL_PREVIEW_USER_AGENT else MOBILE_USER_AGENT
-                    val (htmlResolved, html) = fetchHtmlWithRedirects(normalized, htmlUa)
-                    if (!html.isNullOrBlank()) {
-                        resolved = htmlResolved
-                        duration = extractDurationLabel(html, parseJsonLd(html))
+        val oEmbedMeta = oEmbedUrl?.let { fetchOEmbed(it, sourceLabel = "oEmbed") }
+        if (oEmbedMeta != null && oEmbedMeta.durationLabel.isNotBlank()) {
+            return@withContext VideoMetadataContext(
+                resolvedUrl = normalized,
+                title = oEmbedMeta.title,
+                creator = oEmbedMeta.creator,
+                description = oEmbedMeta.description,
+                durationLabel = oEmbedMeta.durationLabel,
+                source = oEmbedMeta.source,
+            )
+        }
+
+        // 1c. Dedicated YouTube fast path: Desktop watch page with SOCS consent cookie + embed fallback
+        if (isYouTube) {
+            val ytId = extractYouTubeId(normalized)
+            var ytDuration = ""
+            var ytTitle = oEmbedMeta?.title.orEmpty()
+            var ytCreator = oEmbedMeta?.creator.orEmpty()
+            var ytDesc = oEmbedMeta?.description.orEmpty()
+            if (ytId != null) {
+                val (watchResolved, watchHtml) = fetchHtmlWithRedirects(
+                    "https://www.youtube.com/watch?v=$ytId&hl=fr",
+                    DESKTOP_USER_AGENT,
+                    extraCookie = YOUTUBE_CONSENT_COOKIE,
+                )
+                if (!watchHtml.isNullOrBlank()) {
+                    val parsed = parseHtmlContext(watchResolved, watchHtml)
+                    ytDuration = parsed.durationLabel
+                    if (ytTitle.isBlank()) ytTitle = parsed.title
+                    if (ytCreator.isBlank()) ytCreator = parsed.creator
+                    if (ytDesc.isBlank()) ytDesc = parsed.description
+                }
+                if (ytDuration.isBlank()) {
+                    val (_, embedHtml) = fetchHtmlWithRedirects(
+                        "https://www.youtube.com/embed/$ytId",
+                        DESKTOP_USER_AGENT,
+                        extraCookie = YOUTUBE_CONSENT_COOKIE,
+                    )
+                    if (!embedHtml.isNullOrBlank()) {
+                        ytDuration = extractDurationLabel(embedHtml, parseJsonLd(embedHtml))
                     }
                 }
+            }
+            if (ytTitle.isNotBlank() || ytDuration.isNotBlank()) {
                 return@withContext VideoMetadataContext(
-                    resolvedUrl = resolved,
-                    title = oembed.title,
-                    creator = oembed.creator,
-                    description = oembed.description,
-                    durationLabel = duration,
-                    source = oembed.source,
+                    resolvedUrl = normalized,
+                    title = ytTitle,
+                    creator = ytCreator,
+                    description = ytDesc,
+                    durationLabel = ytDuration,
+                    source = oEmbedMeta?.source ?: "youtube",
                 )
             }
         }
 
-        // 2. Social crawler UA works far better for Instagram/Facebook/Threads/TikTok share links
-        val firstUa = if (preferSocialUa) SOCIAL_PREVIEW_USER_AGENT else MOBILE_USER_AGENT
-        val secondUa = if (preferSocialUa) MOBILE_USER_AGENT else SOCIAL_PREVIEW_USER_AGENT
+        // 2. HTML scrape — social crawler UA for FB/IG/Threads/TikTok titles, Desktop Chrome for rich player JSON
+        val firstUa = if (preferSocialUa) SOCIAL_PREVIEW_USER_AGENT else DESKTOP_USER_AGENT
+        val secondUa = if (preferSocialUa) DESKTOP_USER_AGENT else SOCIAL_PREVIEW_USER_AGENT
 
         val (resolvedUrl, firstHtml) = fetchHtmlWithRedirects(normalized, firstUa)
         val firstContext = if (!firstHtml.isNullOrBlank()) parseHtmlContext(resolvedUrl, firstHtml) else null
-        if (firstContext != null && firstContext.hasCleanTitle) {
+
+        // Return early ONLY if we already have BOTH a clean title AND duration!
+        if (firstContext != null && firstContext.hasCleanTitle && firstContext.durationLabel.isNotBlank()) {
             return@withContext firstContext
         }
 
-        // 3. Try oEmbed against resolved URL (e.g. vm.tiktok.com, youtu.be, dai.ly)
+        // 3. Resolve shortened URLs (vm.tiktok.com, vt.tiktok.com, fb.watch, dai.ly) for oEmbed/API
         val targetUrl = firstContext?.resolvedUrl?.takeIf { VideoUrlUtils.isValidHttpUrl(it) } ?: resolvedUrl
         val resolvedHost = runCatching { Uri.parse(targetUrl).host.orEmpty().lowercase(Locale.ROOT) }
             .getOrDefault(host)
+
+        var resolvedOEmbed: DetectedVideoMetadata? = oEmbedMeta
         if (targetUrl != normalized) {
-            val resolvedOEmbed = buildOEmbedUrl(resolvedHost, targetUrl)
-            if (resolvedOEmbed != null && resolvedOEmbed != oEmbedUrl) {
-                fetchOEmbed(resolvedOEmbed, sourceLabel = "oEmbed")?.let {
+            if (resolvedHost.contains("dailymotion.com") || resolvedHost.contains("dai.ly")) {
+                fetchDailymotionMetadata(targetUrl)?.let { dm ->
+                    if (dm.durationLabel.isNotBlank()) return@withContext dm
+                }
+            }
+            val resolvedOEmbedUrl = buildOEmbedUrl(resolvedHost, targetUrl)
+            if (resolvedOEmbedUrl != null && resolvedOEmbedUrl != oEmbedUrl) {
+                resolvedOEmbed = fetchOEmbed(resolvedOEmbedUrl, sourceLabel = "oEmbed") ?: resolvedOEmbed
+                if (resolvedOEmbed?.durationLabel?.isNotBlank() == true) {
                     return@withContext VideoMetadataContext(
                         resolvedUrl = targetUrl,
-                        title = it.title,
-                        creator = it.creator.ifBlank { firstContext?.creator.orEmpty() },
-                        description = it.description.ifBlank { firstContext?.description.orEmpty() },
-                        durationLabel = it.durationLabel.ifBlank { firstContext?.durationLabel.orEmpty() },
-                        source = it.source,
+                        title = resolvedOEmbed.title,
+                        creator = resolvedOEmbed.creator.ifBlank { firstContext?.creator.orEmpty() },
+                        description = resolvedOEmbed.description.ifBlank { firstContext?.description.orEmpty() },
+                        durationLabel = resolvedOEmbed.durationLabel,
+                        source = resolvedOEmbed.source,
                     )
                 }
             }
         }
 
-        // 4. Retry once with alternate User-Agent if first pass gave empty/generic metadata
-        val (secondResolved, secondHtml) = fetchHtmlWithRedirects(targetUrl, secondUa)
+        // 4. Second HTML pass with alternate UA (crucial for TikTok/FB/IG duration inside Desktop HTML!)
+        val (secondResolved, secondHtml) = fetchHtmlWithRedirects(
+            targetUrl,
+            secondUa,
+            extraCookie = if (resolvedHost.contains("youtube.com")) YOUTUBE_CONSENT_COOKIE else null,
+        )
         val secondContext = if (!secondHtml.isNullOrBlank()) parseHtmlContext(secondResolved, secondHtml) else null
-        if (secondContext != null && secondContext.hasCleanTitle) {
-            return@withContext secondContext.copy(
-                durationLabel = secondContext.durationLabel.ifBlank { firstContext?.durationLabel.orEmpty() },
-            )
+
+        // If TikTok mobile/desktop gave empty duration, try one more quick pass with Mobile UA
+        var thirdDuration = ""
+        if (resolvedHost.contains("tiktok.com") &&
+            firstContext?.durationLabel.isNullOrBlank() &&
+            secondContext?.durationLabel.isNullOrBlank()
+        ) {
+            val (_, mobileHtml) = fetchHtmlWithRedirects(targetUrl, MOBILE_USER_AGENT)
+            if (!mobileHtml.isNullOrBlank()) {
+                thirdDuration = extractDurationLabel(mobileHtml, parseJsonLd(mobileHtml))
+            }
         }
 
-        val bestHtmlContext = when {
-            firstContext != null && firstContext.title.isNotBlank() -> firstContext
-            secondContext != null && secondContext.title.isNotBlank() -> secondContext
-            secondContext != null && secondContext.description.isNotBlank() -> secondContext
-            else -> firstContext
-        }?.let { ctx ->
-            ctx.copy(
-                durationLabel = ctx.durationLabel
-                    .ifBlank { firstContext?.durationLabel.orEmpty() }
-                    .ifBlank { secondContext?.durationLabel.orEmpty() },
+        val mergedTitle = sequenceOf(
+            resolvedOEmbed?.title.orEmpty(),
+            firstContext?.title.takeIf { !it.isNullOrBlank() && !isTitleWeakOrGeneric(it) }.orEmpty(),
+            secondContext?.title.takeIf { !it.isNullOrBlank() && !isTitleWeakOrGeneric(it) }.orEmpty(),
+            firstContext?.title.orEmpty(),
+            secondContext?.title.orEmpty(),
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+        val mergedCreator = sequenceOf(
+            resolvedOEmbed?.creator.orEmpty(),
+            firstContext?.creator.orEmpty(),
+            secondContext?.creator.orEmpty(),
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+        val mergedDesc = sequenceOf(
+            firstContext?.description.orEmpty(),
+            secondContext?.description.orEmpty(),
+            resolvedOEmbed?.description.orEmpty(),
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+        val mergedDuration = sequenceOf(
+            resolvedOEmbed?.durationLabel.orEmpty(),
+            firstContext?.durationLabel.orEmpty(),
+            secondContext?.durationLabel.orEmpty(),
+            thirdDuration,
+        ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+        if (mergedTitle.isNotBlank() || mergedDuration.isNotBlank() || mergedDesc.isNotBlank()) {
+            return@withContext VideoMetadataContext(
+                resolvedUrl = targetUrl,
+                title = mergedTitle,
+                creator = mergedCreator,
+                description = mergedDesc,
+                durationLabel = mergedDuration,
+                source = resolvedOEmbed?.source ?: "page",
             )
         }
-        val finalUrl = bestHtmlContext?.resolvedUrl?.takeIf { VideoUrlUtils.isValidHttpUrl(it) } ?: targetUrl
 
         // 5. Fallback to noembed aggregator
-        val encoded = encodeUrl(finalUrl)
+        val encoded = encodeUrl(targetUrl)
         val noembed = fetchOEmbed("https://noembed.com/embed?url=$encoded", sourceLabel = "noembed")
         if (noembed != null) {
             return@withContext VideoMetadataContext(
-                resolvedUrl = finalUrl,
+                resolvedUrl = targetUrl,
                 title = noembed.title,
-                creator = noembed.creator.ifBlank { bestHtmlContext?.creator.orEmpty() },
-                description = noembed.description.ifBlank { bestHtmlContext?.description.orEmpty() },
-                durationLabel = noembed.durationLabel.ifBlank { bestHtmlContext?.durationLabel.orEmpty() },
+                creator = noembed.creator,
+                description = noembed.description,
+                durationLabel = noembed.durationLabel,
                 source = noembed.source,
             )
         }
 
-        bestHtmlContext ?: VideoMetadataContext(resolvedUrl = finalUrl)
+        VideoMetadataContext(resolvedUrl = targetUrl)
+    }
+
+    private fun extractYouTubeId(url: String): String? =
+        YOUTUBE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+
+    private fun fetchDailymotionMetadata(url: String): VideoMetadataContext? {
+        val videoId = DAILYMOTION_ID_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
+        var connection: HttpURLConnection? = null
+        return try {
+            val endpoint = "https://api.dailymotion.com/video/$videoId?fields=title,duration,owner.screenname,description"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+            }
+            if (connection.responseCode !in 200..299) return null
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val title = cleanTitle(json.optString("title")).orEmpty()
+            val creator = cleanCreator(json.optString("owner.screenname"))
+            val desc = json.optString("description").take(500)
+            val durSec = json.optInt("duration", -1)
+            val duration = if (durSec > 0) formatDurationSeconds(durSec) else ""
+            if (title.isBlank() && duration.isBlank()) null
+            else VideoMetadataContext(
+                resolvedUrl = url,
+                title = title,
+                creator = creator,
+                description = desc,
+                durationLabel = duration,
+                source = "dailymotion",
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun fetchDirectVideoDuration(url: String): String {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(url, emptyMap())
+            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: return ""
+            val sec = ((ms + 500L) / 1000L).toInt()
+            if (sec in 1..86_400) formatDurationSeconds(sec) else ""
+        } catch (_: Exception) {
+            ""
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun buildOEmbedUrl(host: String, url: String): String? {
@@ -324,7 +516,7 @@ object VideoMetadataFetcher {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", MOBILE_USER_AGENT)
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Accept-Language", "fr,en;q=0.8")
             }
@@ -336,8 +528,8 @@ object VideoMetadataFetcher {
                 ?: htmlSnippet.takeIf { it.isNotBlank() }
             val title = cleanTitle(rawTitle) ?: return null
             val author = json.optString("author_name").trim().let { cleanCreator(it) }
-            val rawDurationSec = json.optInt("duration", -1)
-            val durationLabel = if (rawDurationSec > 0) formatDurationSeconds(rawDurationSec) else ""
+            val rawDurationSec = json.optDouble("duration", -1.0).toInt()
+            val durationLabel = if (rawDurationSec in 1..86_400) formatDurationSeconds(rawDurationSec) else ""
             DetectedVideoMetadata(
                 title = title,
                 creator = author,
@@ -352,7 +544,11 @@ object VideoMetadataFetcher {
         }
     }
 
-    private fun fetchHtmlWithRedirects(startUrl: String, userAgent: String): Pair<String, String?> {
+    private fun fetchHtmlWithRedirects(
+        startUrl: String,
+        userAgent: String,
+        extraCookie: String? = null,
+    ): Pair<String, String?> {
         var currentUrl = startUrl
         repeat(MAX_REDIRECTS) {
             var connection: HttpURLConnection? = null
@@ -365,6 +561,9 @@ object VideoMetadataFetcher {
                     setRequestProperty("User-Agent", userAgent)
                     setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
                     setRequestProperty("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.7")
+                    if (!extraCookie.isNullOrBlank()) {
+                        setRequestProperty("Cookie", extraCookie)
+                    }
                 }
                 val code = connection.responseCode
                 if (code in 300..399) {
@@ -393,22 +592,28 @@ object VideoMetadataFetcher {
 
     private fun readLimitedUtf8(connection: HttpURLConnection): String {
         val output = ByteArrayOutputStream()
-        val buffer = ByteArray(4096)
+        val buffer = ByteArray(8192)
         connection.inputStream.use { input ->
             var total = 0
             var durationMarkerSeen = false
+            var chunksAfterMarker = 0
             while (total < MAX_HTML_BYTES) {
                 val read = input.read(buffer, 0, minOf(buffer.size, MAX_HTML_BYTES - total))
                 if (read <= 0) break
                 output.write(buffer, 0, read)
                 total += read
-                if (durationMarkerSeen && output.size() > 32_768) {
-                    break
-                }
-                if (total > 2048 && !durationMarkerSeen) {
+                if (durationMarkerSeen) {
+                    chunksAfterMarker++
+                    // Grab ~16KB past the marker so full JSON value & closing context are intact
+                    if (chunksAfterMarker >= 2 && total >= 65_536) {
+                        break
+                    }
+                } else if (total > 2048) {
                     val chunk = String(buffer, 0, read, Charsets.UTF_8)
                     if (chunk.contains("lengthSeconds", ignoreCase = true) ||
                         chunk.contains("approxDurationMs", ignoreCase = true) ||
+                        chunk.contains("playable_duration_in_ms", ignoreCase = true) ||
+                        chunk.contains("video_duration", ignoreCase = true) ||
                         chunk.contains("video:duration", ignoreCase = true)
                     ) {
                         durationMarkerSeen = true
@@ -421,6 +626,8 @@ object VideoMetadataFetcher {
 
     private fun parseHtmlContext(resolvedUrl: String, html: String): VideoMetadataContext {
         val jsonLd = parseJsonLd(html)
+        val tikTokInfo = parseTikTokJson(html)
+
         val rawOgUrl = OG_URL_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: CANONICAL_REGEX.find(html)?.groupValues?.getOrNull(1)
         val canonicalUrl = rawOgUrl?.let { decodeHtmlEntities(it).trim() }
@@ -431,6 +638,7 @@ object VideoMetadataFetcher {
             ?: OG_TITLE_REGEX_2.find(html)?.groupValues?.getOrNull(1)
             ?: TWITTER_TITLE_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: TWITTER_TITLE_REGEX_2.find(html)?.groupValues?.getOrNull(1)
+            ?: tikTokInfo?.title
             ?: jsonLd?.title
             ?: HTML_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1)
 
@@ -441,6 +649,7 @@ object VideoMetadataFetcher {
             ?: META_DESC_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: META_DESC_REGEX_2.find(html)?.groupValues?.getOrNull(1)
             ?: jsonLd?.description
+            ?: tikTokInfo?.title
 
         val description = rawDesc
             ?.let { decodeHtmlEntities(it).replace(Regex("\\s+"), " ").trim().take(600) }
@@ -448,11 +657,11 @@ object VideoMetadataFetcher {
 
         val rawAuthor = AUTHOR_META_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: AUTHOR_META_REGEX_2.find(html)?.groupValues?.getOrNull(1)
+            ?: tikTokInfo?.creator
             ?: jsonLd?.creator
             ?: IG_AUTHOR_REGEX.find(description)?.groupValues?.getOrNull(1)
 
         var title = cleanTitle(rawTitle).orEmpty()
-        // Instagram / Facebook often put the real caption inside og:description while og:title is generic
         if (title.isBlank() || isTitleWeakOrGeneric(title)) {
             val igCaption = IG_CAPTION_REGEX.find(description)?.groupValues?.getOrNull(1)
             val cleanedCaption = cleanTitle(igCaption)
@@ -461,7 +670,8 @@ object VideoMetadataFetcher {
             }
         }
         val author = rawAuthor?.let { cleanCreator(decodeHtmlEntities(it)) }.orEmpty()
-        val durationLabel = extractDurationLabel(html, jsonLd)
+        val durationLabel = tikTokInfo?.durationLabel?.takeIf { it.isNotBlank() }
+            ?: extractDurationLabel(html, jsonLd)
 
         return VideoMetadataContext(
             resolvedUrl = canonicalUrl,
@@ -474,33 +684,98 @@ object VideoMetadataFetcher {
     }
 
     private fun extractDurationLabel(html: String, jsonLd: JsonLdInfo?): String {
-        // 1. JSON-LD duration (ISO 8601 e.g. PT4M25S or numeric seconds)
+        // 1. TikTok hydration JSON (exact integer seconds)
+        parseTikTokJson(html)?.durationLabel?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // 2. JSON-LD duration (ISO 8601 e.g. PT4M25S or numeric seconds)
         jsonLd?.duration?.let { raw ->
             parseAnyDurationToLabel(raw)?.let { return it }
         }
-        // 2. Meta tags: video:duration, og:video:duration, itemprop="duration"
+
+        // 3. Meta tags: video:duration, og:video:duration, itemprop="duration"
         val metaRaw = META_DURATION_REGEX_1.find(html)?.groupValues?.getOrNull(1)
             ?: META_DURATION_REGEX_2.find(html)?.groupValues?.getOrNull(1)
         metaRaw?.let { raw ->
             parseAnyDurationToLabel(raw)?.let { return it }
         }
-        // 3. YouTube player response lengthSeconds / approxDurationMs
+
+        // 4. HTML data-duration / data-video-duration attributes
+        DATA_DURATION_ATTR_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { raw ->
+            parseAnyDurationToLabel(raw)?.let { return it }
+        }
+
+        // 5. YouTube lengthSeconds
         YT_LENGTH_SECONDS_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { sec ->
             if (sec in 1..86_400) return formatDurationSeconds(sec)
         }
-        YT_APPROX_DURATION_MS_REGEX.find(html)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { ms ->
-            val sec = ((ms + 500L) / 1000L).toInt()
+
+        // 6. Facebook / Instagram / YouTube / Twitch millisecond duration keys
+        DURATION_MS_FIELD_REGEX.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { ms ->
+            val sec = ((ms + 500.0) / 1000.0).toInt()
             if (sec in 1..86_400) return formatDurationSeconds(sec)
         }
-        // 4. TikTok / embedded player JSON duration
-        JSON_DURATION_SECONDS_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { sec ->
+
+        // 7. Facebook / Instagram / player second duration keys
+        DURATION_SECONDS_FIELD_REGEX.find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let { secD ->
+            val sec = secD.toInt()
             if (sec in 1..86_400) return formatDurationSeconds(sec)
         }
-        // 5. Fallback inline ISO-8601 duration string
+
+        // 8. TikTok / embedded player JSON duration (allows nested braces)
+        TIKTOK_VIDEO_DURATION_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { sec ->
+            if (sec in 1..86_400) return formatDurationSeconds(sec)
+        }
+
+        // 9. Fallback inline ISO-8601 duration string
         GENERIC_DURATION_ISO_REGEX.find(html)?.groupValues?.getOrNull(1)?.let { iso ->
             parseIsoDurationSeconds(iso)?.let { return formatDurationSeconds(it) }
         }
         return ""
+    }
+
+    private data class TikTokJsonInfo(
+        val title: String = "",
+        val creator: String = "",
+        val durationLabel: String = "",
+    )
+
+    private fun parseTikTokJson(html: String): TikTokJsonInfo? {
+        TIKTOK_UNIVERSAL_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim()?.let { raw ->
+            runCatching {
+                val root = JSONObject(raw)
+                val scope = root.optJSONObject("__DEFAULT_SCOPE__") ?: return@runCatching null
+                val itemStruct = scope.optJSONObject("webapp.video-detail")
+                    ?.optJSONObject("itemInfo")
+                    ?.optJSONObject("itemStruct")
+                    ?: return@runCatching null
+                val durSec = itemStruct.optJSONObject("video")?.optInt("duration", -1) ?: -1
+                val desc = itemStruct.optString("desc").trim()
+                val uniqueId = itemStruct.optJSONObject("author")?.optString("uniqueId").orEmpty().trim()
+                val creator = if (uniqueId.isNotBlank()) "@$uniqueId" else ""
+                val durationLabel = if (durSec in 1..86_400) formatDurationSeconds(durSec) else ""
+                if (durationLabel.isNotBlank() || desc.isNotBlank()) {
+                    return TikTokJsonInfo(desc, creator, durationLabel)
+                }
+            }
+        }
+        TIKTOK_SIGI_STATE_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim()?.let { raw ->
+            runCatching {
+                val root = JSONObject(raw)
+                val itemModule = root.optJSONObject("ItemModule") ?: return@runCatching null
+                val keys = itemModule.keys()
+                if (keys.hasNext()) {
+                    val item = itemModule.optJSONObject(keys.next()) ?: return@runCatching null
+                    val durSec = item.optJSONObject("video")?.optInt("duration", -1) ?: -1
+                    val desc = item.optString("desc").trim()
+                    val author = item.optString("author").trim().let { if (it.isNotBlank()) "@$it" else "" }
+                    val durationLabel = if (durSec in 1..86_400) formatDurationSeconds(durSec) else ""
+                    if (durationLabel.isNotBlank() || desc.isNotBlank()) {
+                        return TikTokJsonInfo(desc, author, durationLabel)
+                    }
+                }
+            }
+        }
+        return null
     }
 
     fun parseAnyDurationToLabel(raw: String): String? {
@@ -581,7 +856,12 @@ object VideoMetadataFetcher {
                             ?: obj.optString("author").takeIf { it.isNotBlank() && !it.startsWith("{") }
                     }
                     if (bestDuration == null) {
-                        bestDuration = obj.optString("duration").takeIf { it.isNotBlank() }
+                        val rawDur = obj.opt("duration")
+                        bestDuration = when (rawDur) {
+                            is Number -> rawDur.toInt().takeIf { it > 0 }?.toString()
+                            is String -> rawDur.takeIf { it.isNotBlank() }
+                            else -> null
+                        }
                     }
                 }
                 if (bestTitle != null || bestDesc != null || bestDuration != null) {
