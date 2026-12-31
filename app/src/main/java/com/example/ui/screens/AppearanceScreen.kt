@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import com.example.BuildConfig
 import com.example.ui.LibraryStats
+import com.example.ui.components.AiAccountCard
 import com.example.ui.theme.ColorPalette
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.VideoViewMode
@@ -138,11 +139,16 @@ fun AppearanceScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Personnalisez votre ambiance visuelle en direct",
+                    text = "Thèmes visuels & compte IA personnel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        // Per-device personal Gmail / Google AI Studio account card
+        item {
+            AiAccountCard()
         }
 
         // Live preview card

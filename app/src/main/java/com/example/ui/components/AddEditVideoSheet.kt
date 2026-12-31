@@ -91,6 +91,7 @@ fun AddEditVideoSheet(
     onDismiss: () -> Unit,
     onSave: (SavedVideo) -> Unit,
     onDelete: (() -> Unit)? = null,
+    onOpenAiSettings: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEdit = initialVideo != null
@@ -109,6 +110,7 @@ fun AddEditVideoSheet(
     var titleDetectMessage by remember { mutableStateOf<String?>(null) }
     var titleDetectIsError by remember { mutableStateOf(false) }
     var titleDetectIsSuccess by remember { mutableStateOf(false) }
+    var titleDetectNeedsAiSetup by remember { mutableStateOf(false) }
 
     var platform by remember(initialVideo, prefillUrl) {
         mutableStateOf(
@@ -162,6 +164,7 @@ fun AddEditVideoSheet(
         isFetchingTitle = true
         titleDetectIsError = false
         titleDetectIsSuccess = false
+        titleDetectNeedsAiSetup = false
         titleDetectMessage = "Analyse du lien et détection du titre..."
         try {
             val webContext = VideoMetadataFetcher.fetchMetadataContext(candidate)
@@ -248,7 +251,42 @@ fun AddEditVideoSheet(
                         "Titre détecté et affiné par l'IA$detectedDuration"
                     }
                 }
+                AiTitleDetectionResult.Disabled -> {
+                    titleDetectNeedsAiSetup = false
+                    if (webTitle.isNotBlank()) {
+                        title = webTitle.take(140)
+                        titleDetectIsSuccess = true
+                        titleDetectIsError = false
+                        titleDetectMessage = "Titre web utilisé (IA désactivée)"
+                    } else if (title.isBlank()) {
+                        title = suggestedFallbackTitle
+                        titleEditedByUser = false
+                        validationError = null
+                        titleDetectIsSuccess = false
+                        titleDetectIsError = false
+                        titleDetectMessage = "IA désactivée — numéroté : $suggestedFallbackTitle"
+                    } else {
+                        titleDetectMessage = "IA désactivée dans Thèmes (0 token)"
+                    }
+                }
+                is AiTitleDetectionResult.NeedsSetup -> {
+                    titleDetectNeedsAiSetup = true
+                    titleDetectIsError = false
+                    titleDetectIsSuccess = false
+                    if (webTitle.isNotBlank()) {
+                        title = webTitle.take(140)
+                        titleDetectMessage = "Titre web utilisé · ${aiResult.message}"
+                    } else if (title.isBlank()) {
+                        title = suggestedFallbackTitle
+                        titleEditedByUser = false
+                        validationError = null
+                        titleDetectMessage = aiResult.message
+                    } else {
+                        titleDetectMessage = aiResult.message
+                    }
+                }
                 AiTitleDetectionResult.NotFound -> {
+                    titleDetectNeedsAiSetup = false
                     if (webTitle.isNotBlank()) {
                         title = webTitle.take(140)
                         titleDetectIsSuccess = true
@@ -455,21 +493,31 @@ fun AddEditVideoSheet(
                 },
                 singleLine = true,
                 supportingText = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = titleDetectMessage ?: "Détection auto + IA (ou $suggestedFallbackTitle)",
-                            color = when {
-                                titleDetectIsError -> MaterialTheme.colorScheme.error
-                                titleDetectIsSuccess -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("${title.length}/140")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = titleDetectMessage ?: "Détection auto + IA (ou $suggestedFallbackTitle)",
+                                color = when {
+                                    titleDetectIsError -> MaterialTheme.colorScheme.error
+                                    titleDetectIsSuccess -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("${title.length}/140")
+                        }
+                        if (titleDetectNeedsAiSetup && onOpenAiSettings != null) {
+                            InputChip(
+                                selected = false,
+                                onClick = onOpenAiSettings,
+                                label = { Text("Configurer mon compte IA") },
+                                modifier = Modifier.testTag("sheet_open_ai_settings_chip"),
+                            )
+                        }
                     }
                 },
                 modifier = Modifier

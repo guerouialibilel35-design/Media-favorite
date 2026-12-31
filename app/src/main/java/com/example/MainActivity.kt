@@ -499,6 +499,13 @@ private fun ClipothequeApp(
                     prefillTitle = null
                 }
             },
+            onOpenAiSettings = {
+                showAddEditSheet = false
+                editingVideo = null
+                prefillUrl = null
+                prefillTitle = null
+                navigateToTab(AppTab.THEMES)
+            },
         )
     }
 
